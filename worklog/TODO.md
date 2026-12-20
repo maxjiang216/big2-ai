@@ -332,3 +332,13 @@ Results of all these runs are kept in `worklog/results/2026-12-clean-reruns/` (s
 metrics, checksums) with the nets in `data/archive/`. Refresh: `scripts/archive_2026_12_19.sh`; the
 queued `archive-results` run does it after `climb-seq`, but committing it is manual
 (`git add -f` the metrics: `*.jsonl` is ignored).
+
+## Added 2026-12-20
+
+- [ ] **The web search has three bugs already fixed in C++** (found by reading, not yet tested there).
+  `web/engine.js` `groupOppMoves` merges bombs that end the game with bombs we can answer;
+  `web/mcts.js` `expandOpp` uses the net's value for replies that win on the spot, and gives every
+  long straight the full probability of their shared output. C++ fixes and tests: commit "Fix opener,
+  search and teacher errors found by the audit". Recheck the web player's strength after the port.
+- [ ] Training on real series: follow the exact opener rules (3 of spades in the first game, then the
+  last winner). Single games keep seat 0 as the opener by design.
