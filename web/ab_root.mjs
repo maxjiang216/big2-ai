@@ -9,6 +9,7 @@
 //   cpuct3   explore more: cPuct 3 instead of 1.5
 //   cpuct075 explore less: cPuct 0.75
 //   sims400  4x the search budget
+//   instinct no search: play the highest prior (immediate and proven wins still taken)
 //   same     the shipped search against itself (sanity check: exactly 0.5)
 import { readFileSync } from 'fs';
 import ort from 'onnxruntime-node';
@@ -16,7 +17,7 @@ import { MoveTable, kPASS, kUs, handSize, seriesValueAfterWin } from './engine.j
 import { Search } from './mcts.js';
 
 const [arm, pairsArg, seedArg] = process.argv.slice(2);
-if (!['cover1', 'cover3', 'value', 'soft', 'cpuct3', 'cpuct075', 'sims400', 'same'].includes(arm)) throw new Error(`unknown arm ${arm}`);
+if (!['cover1', 'cover3', 'value', 'soft', 'cpuct3', 'cpuct075', 'sims400', 'instinct', 'same'].includes(arm)) throw new Error(`unknown arm ${arm}`);
 const PAIRS = parseInt(pairsArg, 10), SEED0 = parseInt(seedArg, 10), SIMS = 100;
 const read = (f) => JSON.parse(readFileSync(new URL(f, import.meta.url), 'utf8'));
 const tbl = new MoveTable(read('./az_moves.json'));
@@ -74,7 +75,7 @@ async function choose(Cls, hand, discard, oppSize, lastMove, history) {
   const cPuct = Cls !== Variant ? 1.5 : arm === 'cpuct3' ? 3 : arm === 'cpuct075' ? 0.75 : 1.5;
   const s = new Cls(tbl, { ourHand: hand.slice(), discard: discard.slice(), oppSize, lastMove, side: kUs, myPts: 0, oppPts: 0 },
     history, { sims: SIMS, seriesTable: series, convertNet: true, cPuct });
-  let sims = Cls === Variant && arm === 'sims400' ? 400 : SIMS;
+  let sims = Cls === Variant && arm === 'sims400' ? 400 : Cls === Variant && arm === 'instinct' ? 1 : SIMS;
   if (Cls === Variant && arm === 'cover3') sims += 3 * tbl.computeLegalMoves(hand, lastMove).length;
   for (let i = 0; i < sims; ++i) { const r = s.selectLeaf(); if (r) s.applyEval(await evalLeaf(r.feat)); }
   s.finalize();
