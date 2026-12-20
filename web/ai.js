@@ -75,6 +75,11 @@ const Big2 = (() => {
     return tbl.computeLegalMoves(handCounts, lastMoveId).filter((m) => m !== kPASS).length;
   }
 
+  // Every legal move id our hand has against lastMoveId (kPASS included when answering).
+  function legalMoves(handCounts, lastMoveId) {
+    return tbl.computeLegalMoves(handCounts, lastMoveId);
+  }
+
   // Ask the worker to search a position. Resolves to Search.explain()'s summary:
   // `.moveId` is the chosen move (kPASS => pass), the rest is its reasoning.
   //   req = { hand:[13], discard:[13], oppCount, lastMove, history:[ids],
@@ -99,6 +104,7 @@ const Big2 = (() => {
     cardsForMove,
     move,
     legalMoveCount,
+    legalMoves,
     selectMove,
     kPASS,
   };

@@ -212,9 +212,19 @@ function selectCpuCards(cards) {
   return ok;
 }
 
-// Asks the AZ worker (ONNX + MCTS) for the CPU's move and applies it.
-async function cpuChoose() {
-  const info = await Big2.selectMove({
+// The CPU's move never shows sooner than this after the player's (a search can be
+// near-instant in the endgame, or already done while the player was thinking).
+const MIN_RESPONSE_MS = 900;
+// While the player has at most this many options (1: a forced pass), the CPU's
+// reply to each is searched during the player's turn. Each search sees only what
+// the CPU would see after that move; the player's hand only decides which to start.
+const PONDER_MAX = 4;
+const ponders = new Map();   // move history after the player's move -> search promise
+
+// The CPU's search request once the player has made `playerMove` (undefined: the
+// position as it stands).
+function cpuRequest(playerMove) {
+  const req = {
     hand: countsFromCards(state.cpu),
     discard: state.discard.slice(),
     oppCount: state.player.length,
@@ -222,7 +232,50 @@ async function cpuChoose() {
     history: state.moveHistory.slice(),
     myPts: state.cpuScore,      // series-aware net: CPU's own points
     oppPts: state.playerScore,  // human opponent's points
-  });
+  };
+  if (playerMove !== undefined) {
+    const cards = Big2.cardsForMove(playerMove);
+    cards.forEach((n, r) => { req.discard[r] += n; });
+    req.oppCount -= Big2.move(playerMove).total;
+    req.lastMove = playerMove;   // a pass leaves the CPU the lead: kPASS
+    req.history.push(playerMove);
+  }
+  return req;
+}
+
+function cancelPonders() {
+  for (const p of ponders.values()) p.cancel();
+  ponders.clear();
+}
+
+// Start the CPU's searches for each of the player's few options (forced pass first).
+function startPonders() {
+  cancelPonders();
+  if (!state.turn || state.gamePhase !== 'play' || !Big2.isReady()) return;
+  const options = Big2.legalMoves(countsFromCards(state.player), state.lastMoveId);
+  if (options.length > PONDER_MAX) return;
+  options.sort((a, b) => (a === Big2.kPASS ? -1 : b === Big2.kPASS ? 1 : 0));
+  for (const m of options) {
+    if (m !== Big2.kPASS && Big2.move(m).total === state.player.length) continue;  // ends the hand
+    const req = cpuRequest(m);
+    const p = Big2.selectMove(req);
+    p.catch(() => {});   // cancelled: never awaited
+    ponders.set(req.history.join(','), p);
+  }
+}
+
+// Asks the AZ worker (ONNX + MCTS) for the CPU's move and applies it.
+async function cpuChoose() {
+  const t0 = performance.now();
+  const key = state.moveHistory.join(',');
+  let search = ponders.get(key);   // already searched while the player was thinking
+  ponders.delete(key);
+  cancelPonders();
+  if (search) console.log('[cpu search] reusing the search started during your turn');
+  else search = Big2.selectMove(cpuRequest());
+  const info = await search;
+  const wait = MIN_RESPONSE_MS - (performance.now() - t0);
+  if (wait > 0) await new Promise((r) => setTimeout(r, wait));
   const moveId = info.moveId;
 
   if (moveId === Big2.kPASS || !selectCpuCards(Big2.cardsForMove(moveId))) {
@@ -561,6 +614,7 @@ function hideRulesOverlay() {
 }
 
 function startGame() {
+  cancelPonders();
   deal();
   state.current     = [];
   state.currType    = [0, 0, 0];
@@ -575,7 +629,7 @@ function startGame() {
   pushHistory('system', state.turn ? 'New hand — your lead.' : 'New hand — CPU leads.');
   renderAll();
   if (!state.turn) {
-    setTimeout(runCpuTurn, 900);
+    setTimeout(runCpuTurn, 0);
   }
 }
 
@@ -595,6 +649,7 @@ async function runCpuTurn() {
   if (state.gamePhase !== 'play' || state.turn) return;
   await cpuChoose();
   renderAll();
+  startPonders();
 }
 
 // ─── Event Handlers ───────────────────────────────────────────────────────────
@@ -606,7 +661,7 @@ document.getElementById('play-btn').addEventListener('click', () => {
     playCurrent(true);
     renderAll();
     if (state.gamePhase === 'play') {
-      setTimeout(runCpuTurn, 900);
+      setTimeout(runCpuTurn, 0);
     }
   } else {
     state.invalidMove = true;
@@ -629,7 +684,7 @@ document.getElementById('pass-btn').addEventListener('click', () => {
   state.currType = [0, 0, 0];
   state.turn     = false;
   renderAll();
-  setTimeout(runCpuTurn, 900);
+  setTimeout(runCpuTurn, 0);
 });
 
 document.getElementById('clear-btn').addEventListener('click', () => {
