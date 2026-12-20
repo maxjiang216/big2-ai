@@ -593,6 +593,20 @@ void test_advance_root_gc() {
   assert(run_and_advance(123u) == run_and_advance(123u));  // GC preserves determinism
 }
 
+// A game on its own is the 49-49 game of a series: any win or loss ends it.
+void test_single_game_is_49_49() {
+  const SearchState s{counts({{0, 2}, {5, 1}}), 3, {}, kPASS, kUs};
+  assert(s.my_pts == 49 && s.opp_pts == 49);
+  SeriesTable t;
+  t.loaded = true;
+  for (auto &row : t.v) row.fill(0.3f);
+  for (int cards = 1; cards <= 16; ++cards)
+    assert(series_value_after_win(t, s.my_pts, s.opp_pts, cards) == 1.0f);
+  Search search(s, {}, SearchConfig{});
+  const LeafRequest r = search.select_leaf();
+  assert(r.needs_eval && r.feat.my_pts == 49 && r.feat.opp_pts == 49);
+}
+
 void test_series_values() {
   // Monotone synthetic V table (increasing in a, decreasing in b).
   SeriesTable tbl;
@@ -844,7 +858,7 @@ SearchState random_position(std::mt19937 &rng) {
 }
 
 // The first phase must find the move that checking every reply finds, for less work.
-void test_depth2_matches_brute_force() {
+void test_depth2_matches_brute_force(bool blocks) {
   std::mt19937 rng(5);
   int tested = 0;
   long pruned = 0, full = 0, skipped = 0;
@@ -863,6 +877,7 @@ void test_depth2_matches_brute_force() {
     SearchConfig cfg{1.5f, 1, 0, rng() % 2 == 0};  // budget 1: the first phase only
     cfg.depth2 = true;
     cfg.skip_replies = 0.0f;
+    cfg.blocks = blocks;
     Search s(root, {}, cfg);
     s.run(fast);
     assert(std::abs(s.root_value() - best) < 1e-4);
@@ -886,7 +901,7 @@ void test_depth2_matches_brute_force() {
 }
 
 // The second phase fills the budget exactly, and the tree survives a real move.
-void test_depth2_budget_and_reuse() {
+void test_depth2_budget_and_reuse(bool blocks) {
   std::mt19937 rng(9);
   int reused = 0;
   for (int i = 0; i < 100; ++i) {
@@ -896,8 +911,10 @@ void test_depth2_budget_and_reuse() {
     HashEval ev;
     SearchConfig cfg{1.5f, 400, 0, true};
     cfg.depth2 = true;
+    cfg.blocks = blocks;
     Search s(root, {}, cfg);
     s.run(ev);
+    assert(s.looks() >= ev.calls);
     if (s.phase1_looks() >= 0 && s.phase1_looks() < 400) assert(ev.calls <= 400);
     const int mv = s.best_move();
     const Node *child = nullptr;
@@ -927,11 +944,55 @@ void test_depth2_budget_and_reuse() {
   assert(reused > 20);
 }
 
+// What is asked for together: root moves first, then the replies to one move. Those
+// marked in_block differ only in the last move, leave us to move and sit side by side.
+void test_block_requests() {
+  std::mt19937 rng(21);
+  int blocks = 0, passes = 0;
+  for (int i = 0; i < 200; ++i) {
+    const SearchState root = random_position(rng);
+    if (compute_legal_moves(root.our_hand, Move(root.last_move)).size() < 2 ||
+        az_definitive_move(root, true)) continue;
+    HashEval ev;
+    SearchConfig cfg{1.5f, 1, 0, false};
+    cfg.depth2 = cfg.blocks = true;
+    Search s(root, {}, cfg);
+    for (int n = 0; s.wants_more(n);) {
+      const auto asked = s.select_looks();
+      n += std::max(1, (int)asked.size());
+      if (asked.empty()) continue;
+      const EvalFeatures *before = nullptr;
+      for (const EvalFeatures &f : asked) {
+        if (!f.in_block) {
+          assert(!before);
+          if (f.path_tokens.size() == 3) { assert(f.path_tokens[2] == kPASS); ++passes; }
+          continue;
+        }
+        assert(f.owner_to_move && f.path_tokens.size() == 2);
+        if (before) assert(before->path_tokens[0] == f.path_tokens[0]);
+        before = &f;
+      }
+      blocks += before != nullptr;
+      std::vector<NetEval> answers;
+      for (const EvalFeatures &f : asked) {
+        answers.push_back(ev.eval(f));
+        if (f.in_block) { answers.back().qa.fill(NAN); answers.back().behavior.fill(NAN); }
+      }
+      s.apply_looks(answers);
+      assert(s.root_value() >= 0.0f && s.root_value() <= 1.0f);
+    }
+  }
+  assert(blocks > 100 && passes > 0);
+}
+
 }  // namespace
 
 void run_az_search_tests() {
-  test_depth2_matches_brute_force();
-  test_depth2_budget_and_reuse();
+  for (bool blocks : {false, true}) {
+    test_depth2_matches_brute_force(blocks);
+    test_depth2_budget_and_reuse(blocks);
+  }
+  test_block_requests();
   test_head_dims();
   test_opp_index_mapping();
   test_player_factored_head();
@@ -953,6 +1014,7 @@ void run_az_search_tests() {
   test_advance_root_reuse();
   test_advance_root_gc();
   test_series_values();
+  test_single_game_is_49_49();
   test_opp1_series_pin();
   test_terminal_bomb_is_its_own_edge();
   test_opp_winning_reply_is_a_loss_before_any_visit();

@@ -49,8 +49,8 @@ struct SearchState {
   std::array<int, 13> discard;   // cards played so far (fixed on first visit)
   int last_move;                 // trick to beat; kPASS == lead position
   int side;                      // who moves at this node
-  int my_pts = 0;                // root player's series points (constant/game)
-  int opp_pts = 0;               // opponent's series points
+  int my_pts = kSingleGamePts;   // root player's series points (constant/game)
+  int opp_pts = kSingleGamePts;  // opponent's series points
 };
 
 struct SearchConfig {
@@ -76,6 +76,11 @@ struct SearchConfig {
   // at: they count at the net's own value for them. The error in a move's value
   // cannot exceed this.
   float skip_replies = 0.01f;
+  // depth2: select_looks() asks for many replies to a move together, for a net that
+  // reads them in one row: as many as should be enough to pause the move, going by the
+  // net's own reply values, or all of them if it looks like finishing.
+  bool blocks = false;
+  int block_min = 1;  // ... but at least this many
 };
 
 struct Node;
@@ -137,6 +142,11 @@ public:
          const SearchConfig &cfg);
 
   LeafRequest select_leaf();
+  // Every look that can be made at once; empty when the step needed no net. Each one
+  // counts towards the budget. With cfg.blocks: first all root moves, then
+  // replies to one move at a time. Otherwise the same as select_leaf().
+  std::vector<EvalFeatures> select_looks();
+  void apply_looks(const std::vector<NetEval> &answers);
   // False once `looks` (made since the last advance_root) are enough. Depth 2
   // always completes its first phase, even past the budget.
   bool wants_more(int looks);
@@ -180,6 +190,7 @@ public:
   std::size_t num_nodes() const { return live_nodes_; }
   std::size_t free_count() const { return free_list_.size(); }
   long root_n() const { return root_->N; }
+  int looks() const { return looks_; }
   int phase1_looks() const { return phase1_looks_; }
   const Node *root_node() const { return root_; }
   const std::vector<int> &history() const { return history_; }
@@ -204,11 +215,16 @@ private:
   void recompute_value(Node *n);
   struct Bound { float best_case; int next_reply; };  // next_reply -1: all checked
   Bound reply_bound(const Node *n) const;
+  // Replies from this index on (sorted by probability) are too unlikely to look at.
+  int skipped_from(const Node *n) const;
+  EvalFeatures features(const Node *n, std::vector<int> path) const;
+  void expand(Node *n, const NetEval &e);
   bool finished(const Edge &e) const;  // every reply to this root move is checked
   void unmerge(Node *n);
   // First-phase step: the root move to look at next, or null when all are finished
   // or paused. `reply` is the edge index below it, or -1 to look at the move itself.
-  Edge *next_unchecked(int &reply);
+  // `bar`, if given, gets the value of the best finished move (-1: none yet).
+  Edge *next_unchecked(int &reply, float *bar = nullptr);
   Edge *select_contender();
   void backup();
   void release(Node *n);  // frees n and its whole (detached) subtree
@@ -220,6 +236,8 @@ private:
   std::size_t live_nodes_ = 0;
   Node *root_ = nullptr;
   Node *pending_ = nullptr;                      // leaf awaiting apply_eval
+  std::vector<Node *> batch_;                    // leaves awaiting apply_looks
+  Node *batch_parent_ = nullptr;                 // ... and the node they hang from
   std::vector<Node *> path_;                     // root..leaf for current sim
   std::vector<int> history_;                     // game start -> root (prefix)
   std::vector<int> path_tokens_;                 // root -> current leaf tokens

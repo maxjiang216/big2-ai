@@ -5,7 +5,7 @@
  * model.onnx I/O (from nn/export_az_seq_onnx.py):
  *   inputs : tokens [1,T] int64,  hand [1,48] f32,  oppmax [1,48] f32,  sides [1,5] f32
  *   outputs: value [1,1],  policy [1,138],  behavior [1,458],  qa [1,458]
- *   sides = [oppSize/16, ourSize/16, ownerToMove?1:0, 0, 0]   (series pts = 0)
+ *   sides = [oppSize/16, ourSize/16, ownerToMove?1:0, myPts/50, oppPts/50]   (49, 49 for a single-game net)
  *
  * Message in : { type:'move', reqId, hand:[13], discard:[13], oppCount, lastMove, history:[ids], sims? }
  *              { type:'cancel', reqId }   abandon a queued or running search

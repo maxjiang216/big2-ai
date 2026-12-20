@@ -16,8 +16,9 @@
 //   * PLAYER policy (visit distribution): real decisions only.
 //   * PLAYER value: real decisions AND opp-1 oracle positions (the move is
 //     pinned but the leaf VALUE is still used); recorded as a value-only player
-//     sample (empty visit list -> no policy gradient). Proven-win leads likewise:
-//     the search proves wins only at its root and asks the net inside the tree.
+//     sample (empty visit list -> no policy gradient).
+//   * PLAYER at proven-win leads: value, and every winning first move alike as the
+//     policy: the search proves wins only at its root and asks the net in the tree.
 //     Excluded at insta-win and forced-pass, which the search resolves itself.
 //   * OPP behavior + value: every position the observer cannot resolve from public
 //     info, INCLUDING the mover's forced passes and hand-emptying plays (it can't
@@ -78,6 +79,8 @@ using namespace az_seq_record;
 static bool g_depth2 = false;
 static float g_tau = 0.0455f;
 static float g_skip = 0.01f;
+static bool g_blocks = false;
+static int g_block_min = 1;
 
 
 static SearchState mover_state(const Game &game, int mover, const int pts[2]) {
@@ -102,7 +105,8 @@ static void run_random_selfplay(int total_games, unsigned seed,
                                 std::vector<OppSample> &os,
                                 std::vector<GameRow> &gs) {
   std::mt19937 rng(seed);
-  const int pts[2] = {0, 0};  // bootstrap: games always start a fresh series
+  // bootstrap: games always start a fresh series, or stand alone without one
+  const int p0 = series ? 0 : kSingleGamePts, pts[2] = {p0, p0};
   for (int g = 0; g < total_games; ++g) {
     Game game;
     game.shuffle_deal(rng);
@@ -143,7 +147,7 @@ static void run_classic_selfplay(const std::string &policy, double param,
                                  std::vector<OppSample> &os,
                                  std::vector<GameRow> &gs) {
   auto factory = make_player_factory(policy, param, seed);
-  const int pts[2] = {0, 0};  // teacher bootstrap: fresh series each game
+  const int p0 = series ? 0 : kSingleGamePts, pts[2] = {p0, p0};  // as above
   std::mt19937 rng(seed);
   for (int g = 0; g < total_games; ++g) {
     GameSimulator sim(factory->create_player(), factory->create_player(), rng);
@@ -171,7 +175,7 @@ static void run_classic_selfplay(const std::string &policy, double param,
         record_opp_sample(game, mover, played, g, turn, hidx, os);
         ++turn;
       } else if (t == POS_FORCED_WIN) {
-        record_player_sample(game, mover, {}, g, turn, hidx, ps);  // value-only
+        record_player_sample(game, mover, winning_moves(game), g, turn, hidx, ps);
         record_opp_sample(game, mover, played, g, turn, hidx, os);
         ++turn;
       } else {  // POS_INSTA_WIN / POS_FORCED_PASS: hidden from the observer
@@ -212,8 +216,8 @@ static void run_classic_selfplay(const std::string &policy, double param,
 // state is drawn from the chain's natural visit frequencies (matches the
 // deployment distribution); otherwise uniformly over reachable states (broad
 // coverage, incl. rare late-series states). Reachable = {(0,0)} ∪ {1<=a<=49,
-// 0<=b<=49} in leader perspective (a = leader points). Inactive (always (0,0))
-// when no series table is loaded — the legacy single-game objective.
+// 0<=b<=49} in leader perspective (a = leader points). Inactive (always (49,49))
+// when no series table is loaded: a single game, the same as 49-49.
 struct StartStateSampler {
   std::vector<std::pair<int, int>> states;  // reachable (a, b), leader-perspective
   std::vector<double> nat_cdf;              // cumulative natural_freq over `states`
@@ -236,9 +240,9 @@ struct StartStateSampler {
     }
   }
 
-  // Returns leader-perspective (a, b). (0,0) when inactive.
+  // Returns leader-perspective (a, b). (49,49) when inactive.
   std::pair<int, int> sample(std::mt19937 &rng) const {
-    if (!active) return {0, 0};
+    if (!active) return {kSingleGamePts, kSingleGamePts};
     std::uniform_real_distribution<float> u01(0.0f, 1.0f);
     if (nat_total > 0.0 && u01(rng) < natural_frac) {
       double r = std::uniform_real_distribution<double>(0.0, nat_total)(rng);
@@ -268,9 +272,9 @@ struct Slot {
   bool searching = false;  // mid-search (true) vs needs a new decision setup
   bool waiting = false;    // has an outstanding NN eval request
   bool prefix_dirty = true;  // history changed since the last KV-prefix encode
-  LeafRequest pending;     // the pumped leaf awaiting eval
+  std::vector<EvalFeatures> pending;  // the looks awaiting eval
   std::atomic<bool> result_ready{false};  // inference -> worker handoff flag
-  NetEval neval;           // inference writes the unified eval here
+  std::vector<NetEval> neval;  // inference writes the answers here, in order
 };
 
 // One queued leaf-eval request (features copied by value; the inference thread
@@ -279,7 +283,7 @@ struct Slot {
 // that slot's KV prefix before evaluating (no cross-thread history reads).
 struct EvalReq {
   int slot;
-  EvalFeatures feat;
+  std::vector<EvalFeatures> feats;
   bool refresh_prefix = false;
   std::vector<int> prefix_snapshot;
 };
@@ -343,11 +347,8 @@ static void run_search_selfplay(NNEvaluator &nn, int total_games, int slots_n,
       // state != (0,0); at (0,0) the 3-of-spades rule picks the opener.
       auto [a, b] = sampler.sample(s.rng);
       if (a == 0 && b == 0) {
-        int fp = sampler.active
-                     ? sample_first_player_3s(s.game.player_hand(0),
-                                              s.game.player_hand(1), s.rng)
-                     : 0;
-        s.game.set_first_player(fp);
+        s.game.set_first_player(sample_first_player_3s(
+            s.game.player_hand(0), s.game.player_hand(1), s.rng));
         s.pts[0] = 0;
         s.pts[1] = 0;
       } else {
@@ -381,6 +382,8 @@ static void run_search_selfplay(NNEvaluator &nn, int total_games, int slots_n,
         sc.depth2 = g_depth2;
         sc.tau = g_tau;
         sc.skip_replies = g_skip;
+        sc.blocks = g_blocks;
+        sc.block_min = g_block_min;
         tr = std::make_unique<Search>(st, s.history, sc);
       } else {
         tr->advance_root(st, s.history);
@@ -451,10 +454,11 @@ static void run_search_selfplay(NNEvaluator &nn, int total_games, int slots_n,
 
     auto enqueue = [&](Slot &s, int slot_idx) {
       {
+        s.neval.resize(s.pending.size());  // no reallocation while the request is out
         std::lock_guard<std::mutex> lk(mtx);
         EvalReq r;
         r.slot = slot_idx;
-        r.feat = std::move(s.pending.feat);
+        r.feats = std::move(s.pending);
         if (s.prefix_dirty) {
           r.refresh_prefix = true;
           r.prefix_snapshot = s.history;
@@ -475,10 +479,10 @@ static void run_search_selfplay(NNEvaluator &nn, int total_games, int slots_n,
         }
         if (s.waiting) {
           if (!s.result_ready.load(std::memory_order_acquire)) return true;
-          { az_prof::Timer t(c_app); s.tree[s.mover]->apply_eval(s.neval); }
+          { az_prof::Timer t(c_app); s.tree[s.mover]->apply_looks(s.neval); }
           s.result_ready.store(false, std::memory_order_relaxed);
           s.waiting = false;
-          ++s.sims_done;
+          s.sims_done += (int)s.neval.size();
           continue;
         }
         if (!s.searching) {
@@ -490,10 +494,9 @@ static void run_search_selfplay(NNEvaluator &nn, int total_games, int slots_n,
         bool pushed = false;
         while (s.tree[s.mover]->wants_more(s.sims_done)) {
           az_prof::Timer t_sel(c_sel);
-          LeafRequest req = s.tree[s.mover]->select_leaf();
+          s.pending = s.tree[s.mover]->select_looks();
           t_sel.stop();
-          if (!req.needs_eval) { ++s.sims_done; continue; }
-          s.pending = std::move(req);
+          if (s.pending.empty()) { ++s.sims_done; continue; }
           s.waiting = true;
           enqueue(s, slot_idx);
           pushed = true;
@@ -549,8 +552,10 @@ static void run_search_selfplay(NNEvaluator &nn, int total_games, int slots_n,
             rslot.push_back(r.slot);
             rhist.push_back(std::move(r.prefix_snapshot));
           }
-          feats.push_back(std::move(r.feat));
-          fslot.push_back(r.slot);
+          for (auto &f : r.feats) {
+            feats.push_back(std::move(f));
+            fslot.push_back(r.slot);
+          }
         }
         queue_.clear();
       }
@@ -565,12 +570,13 @@ static void run_search_selfplay(NNEvaluator &nn, int total_games, int slots_n,
         nn.set_prefixes(rslot, hp);
       }
       if (!feats.empty()) {
-        auto res = nn.eval_batch(fslot, feats);
-        for (std::size_t i = 0; i < fslot.size(); ++i) {
-          Slot &s = slots[fslot[i]];
-          s.neval = res[i];
-          s.result_ready.store(true, std::memory_order_release);
-        }
+        std::vector<NetEval *> to(fslot.size());
+        for (std::size_t i = 0; i < fslot.size(); ++i)  // a slot's rows are adjacent
+          to[i] = i && fslot[i] == fslot[i - 1] ? to[i - 1] + 1 : slots[fslot[i]].neval.data();
+        nn.eval_into(fslot, feats, to);
+        for (std::size_t i = 0; i < fslot.size(); ++i)
+          if (i == 0 || fslot[i] != fslot[i - 1])
+            slots[fslot[i]].result_ready.store(true, std::memory_order_release);
       }
       feats.clear(); fslot.clear(); rslot.clear(); rhist.clear();
       { std::lock_guard<std::mutex> lk(rmtx); }  // serialize with worker waits
@@ -625,6 +631,9 @@ int main(int argc, char **argv) {
   g_depth2 = std::atoi(arg(argc, argv, "--depth2", "0"));
   g_tau = (float)std::atof(arg(argc, argv, "--tau", "0.0455"));
   g_skip = (float)std::atof(arg(argc, argv, "--skip-replies", "0.01"));
+  // --blocks 1: ask for many replies to a move together; needs a net with forward_block.
+  g_blocks = std::atoi(arg(argc, argv, "--blocks", "0"));
+  g_block_min = std::atoi(arg(argc, argv, "--block-min", "1"));
   // gen0 bootstrap teacher: a registry policy (e.g. typed_search) plays self-play
   // and the NN imitates it. Empty -> uniform-random gen0 (only relevant when no
   // --model is given).
@@ -633,7 +642,7 @@ int main(int argc, char **argv) {
   const unsigned seed = (unsigned)std::strtoul(arg(argc, argv, "--seed", "0"), nullptr, 10);
   // Series objective: a V/natural-frequency table makes value targets the series
   // win probability (and lets NN selfplay sample start states). Absent => legacy
-  // single-game win/loss objective at the (0,0) state only.
+  // single-game win/loss objective at 49-49, where any win ends the series.
   const std::string series_v = arg(argc, argv, "--series-v", "");
   const float natural_frac = (float)std::atof(arg(argc, argv, "--natural-frac", "0.5"));
   SeriesTable series_table;
@@ -659,6 +668,8 @@ int main(int argc, char **argv) {
   NNOptions::get().trim = std::atoi(arg(argc, argv, "--trim", "1"));
   NNOptions::get().fp16 = std::atoi(arg(argc, argv, "--fp16", "0"));
   NNOptions::get().fuser = std::atoi(arg(argc, argv, "--fuser", "1"));
+  NNOptions::get().block_len = std::atoi(arg(argc, argv, "--block-len", "16"));
+  NNOptions::get().block_at = std::atoi(arg(argc, argv, "--block-at", "512"));
   NNOptions::get().split_at = std::atoi(arg(argc, argv, "--split", "0"));
   // Rows that wake the GPU thread (0 = the old rule, 512 or the slot count if lower).
   const int batch_target = std::atoi(arg(argc, argv, "--batch-target", "0"));
@@ -681,6 +692,9 @@ int main(int argc, char **argv) {
     std::printf("[az_selfplay] NN self-play: %d games, sims=%d, slots=%d, device=%s, kv=%s\n",
                 games, sims, slots, device_str.c_str(), use_kv_cache ? "on" : "off");
     NNEvaluator nn(model, device, /*max_slots=*/slots, use_kv_cache);
+    if (g_blocks && !nn.has_blocks())
+      std::printf("[az_selfplay] net has no forward_block: one row per reply "
+                  "(scripts/reexport_seq.py adds it)\n");
     run_search_selfplay(nn, games, slots, sims, seed, series, natural_frac,
                         no_explore, batch_target, stats_out.empty() ? nullptr : &stats, ps, os, gs);
   }

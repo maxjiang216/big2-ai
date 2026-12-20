@@ -26,7 +26,10 @@ function violations(convertNet) {
     const s = new Search(tbl, { ourHand, discard: new Array(13).fill(0), oppSize, lastMove, side: kUs, myPts: int(50), oppPts: int(50) },
       [], { sims: 80, seriesTable, convertNet });
     for (let i = 0; i < 80; ++i) {
-      if (s.selectLeaf()) s.applyEval({ value: rnd(), policy: arr(138, rnd), behavior: arr(458, rnd), qa: arr(458, rnd) });
+      const leaf = s.selectLeaf();
+      // A single-game net is told 49-49 whatever the score; a series net the real one.
+      if (leaf) assert.deepEqual([leaf.feat.myPts, leaf.feat.oppPts], convertNet ? [49, 49] : [s.root.st.myPts, s.root.st.oppPts]);
+      if (leaf) s.applyEval({ value: rnd(), policy: arr(138, rnd), behavior: arr(458, rnd), qa: arr(458, rnd) });
     }
     s.finalize();
     (function walk(n) {

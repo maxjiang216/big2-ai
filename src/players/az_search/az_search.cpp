@@ -457,15 +457,19 @@ void Search::unmerge(Node *n) {
   recompute_value(n);
 }
 
+int Search::skipped_from(const Node *n) const {
+  int tail = (int)n->edges.size();
+  for (double p = 0.0; tail > 1; --tail)
+    if ((p += n->edges[tail - 1].prior) > cfg_.skip_replies) break;
+  return tail;
+}
+
 // Best case of an expanded opponent node: unchecked replies all count as wins.
 Search::Bound Search::reply_bound(const Node *n) const {
   const double win = win_value(n->st);
   double v = 0.0;
   int next = -1;
-  // Edges are sorted by probability, so the skipped tail is everything from `tail` on.
-  int tail = (int)n->edges.size();
-  for (double p = 0.0; tail > 1; --tail)
-    if ((p += n->edges[tail - 1].prior) > cfg_.skip_replies) break;
+  const int tail = skipped_from(n);
   for (int i = 0; i < (int)n->edges.size(); ++i) {
     const Edge &e = n->edges[i];
     if (e.child && e.child->expanded) v += (double)e.prior * e.child->value;
@@ -485,7 +489,7 @@ bool Search::finished(const Edge &e) const {
   return reply_bound(e.child).next_reply == -1;
 }
 
-Edge *Search::next_unchecked(int &reply) {
+Edge *Search::next_unchecked(int &reply, float *bar) {
   reply = -1;
   float best = -1.0f;
   std::vector<std::pair<Edge *, Bound>> open;
@@ -498,6 +502,7 @@ Edge *Search::next_unchecked(int &reply) {
     }
     best = std::max(best, e.child->value);
   }
+  if (bar) *bar = best;
   // Likeliest move first, so that the bar is high early.
   Edge *pick = nullptr;
   for (auto &[e, b] : open)
@@ -531,6 +536,90 @@ bool Search::wants_more(int looks) {
   return next_unchecked(reply) != nullptr;
 }
 
+EvalFeatures Search::features(const Node *n, std::vector<int> path) const {
+  EvalFeatures f{};
+  f.hand = n->st.our_hand;
+  f.opp_max = opp_max_counts(n->st.our_hand, n->st.discard);
+  f.trick = trick_counts(n->st.last_move);
+  f.opp_size = n->st.opp_size;
+  f.our_size = hand_size(n->st.our_hand);
+  f.owner_to_move = (n->st.side == kUs);
+  f.my_pts = n->st.my_pts;  // owner is always the root player
+  f.opp_pts = n->st.opp_pts;
+  f.path_tokens = std::move(path);
+  return f;
+}
+
+std::vector<EvalFeatures> Search::select_looks() {
+  std::vector<EvalFeatures> out;
+  batch_.clear();
+  if (cfg_.depth2 && cfg_.blocks && root_->expanded && !root_->terminal) {
+    auto ask = [&](Node *parent, Edge &e, std::vector<int> path) {
+      Node *c = resolve_child(parent, e);
+      if (c->expanded) return;  // the game is over there: nothing to ask
+      path.push_back(e.move_id);
+      if (e.fused_pass) path.push_back(kPASS);
+      out.push_back(features(c, std::move(path)));
+      // A forced pass adds a token and leaves the opponent to move: its own row.
+      out.back().in_block = parent != root_ && !e.fused_pass;
+      batch_.push_back(c);
+    };
+    batch_parent_ = root_;
+    for (Edge &e : root_->edges)
+      if (!e.child || !e.child->expanded) ask(root_, e, {});
+    int reply;
+    float bar;
+    if (out.empty())
+      if (Edge *mv = next_unchecked(reply, &bar); mv && reply >= 0) {
+        Node *n = batch_parent_ = mv->child;
+        const int tail = skipped_from(n);
+        const double win = win_value(n->st);
+        double expected = reply_bound(n).best_case;  // the bound after these looks
+        for (int i = 0; i < tail; ++i) {
+          if (expected <= bar && (int)out.size() >= cfg_.block_min) break;
+          Edge &e = n->edges[i];
+          if ((e.child && e.child->expanded) || MOVE_TO_CARDS[e.move_id][13] == n->st.opp_size)
+            continue;
+          ask(n, e, {mv->move_id});
+          expected -= (double)e.prior * (win - e.move_value);
+        }
+        // Singles first: the evaluator wants the members of a block side by side.
+        std::vector<std::size_t> order;
+        for (int block = 0; block < 2; ++block)
+          for (std::size_t i = 0; i < out.size(); ++i)
+            if (out[i].in_block == (block == 1)) order.push_back(i);
+        std::vector<EvalFeatures> f;
+        std::vector<Node *> b;
+        for (std::size_t i : order) { f.push_back(std::move(out[i])); b.push_back(batch_[i]); }
+        out = std::move(f);
+        batch_ = std::move(b);
+      }
+    if (!out.empty()) {
+      looks_ += (int)out.size();
+      return out;
+    }
+  }
+  LeafRequest req = select_leaf();
+  if (req.needs_eval) out.push_back(std::move(req.feat));
+  return out;
+}
+
+void Search::apply_looks(const std::vector<NetEval> &answers) {
+  if (batch_.empty()) { apply_eval(answers.at(0)); return; }
+  for (std::size_t i = 0; i < batch_.size(); ++i) {
+    expand(batch_[i], answers.at(i));
+    batch_[i]->N += 1;
+  }
+  const long n = (long)batch_.size();
+  batch_parent_->N += n;
+  recompute_value(batch_parent_);
+  if (batch_parent_ != root_) {
+    root_->N += n;
+    recompute_value(root_);
+  }
+  batch_.clear();
+}
+
 LeafRequest Search::select_leaf() {
   path_.clear();
   path_tokens_.clear();
@@ -544,15 +633,7 @@ LeafRequest Search::select_leaf() {
       pending_ = cur;
       LeafRequest req;
       req.needs_eval = true;
-      req.feat.hand = cur->st.our_hand;
-      req.feat.opp_max = opp_max_counts(cur->st.our_hand, cur->st.discard);
-      req.feat.trick = trick_counts(cur->st.last_move);
-      req.feat.opp_size = cur->st.opp_size;
-      req.feat.our_size = hand_size(cur->st.our_hand);
-      req.feat.owner_to_move = (cur->st.side == kUs);
-      req.feat.my_pts = cur->st.my_pts;   // owner is always the root player
-      req.feat.opp_pts = cur->st.opp_pts;
-      req.feat.path_tokens = path_tokens_;
+      req.feat = features(cur, path_tokens_);
       return req;
     }
     Edge *e = nullptr;
@@ -609,8 +690,7 @@ void Search::backup() {
   for (int i = (int)path_.size() - 1; i >= 0; --i) recompute_value(path_[i]);
 }
 
-void Search::apply_eval(const NetEval &e) {
-  Node *n = pending_;
+void Search::expand(Node *n, const NetEval &e) {
   n->expanded = true;
   if (n->st.side == kUs) {
     n->nn_value = e.value;
@@ -619,15 +699,22 @@ void Search::apply_eval(const NetEval &e) {
   } else {
     expand_opp(n, e.qa.data(), e.behavior.data());  // derives nn_value/value
   }
+}
+
+void Search::apply_eval(const NetEval &e) {
+  expand(pending_, e);
   backup();
   pending_ = nullptr;
 }
 
 void Search::run(Evaluator &ev) {
-  for (int s = 0; wants_more(s); ++s) {
-    LeafRequest req = select_leaf();
-    if (!req.needs_eval) continue;
-    apply_eval(ev.eval(req.feat));
+  for (int s = 0; wants_more(s);) {
+    const auto asked = select_looks();
+    s += std::max(1, (int)asked.size());
+    if (asked.empty()) continue;
+    std::vector<NetEval> answers;
+    for (const EvalFeatures &f : asked) answers.push_back(ev.eval(f));
+    apply_looks(answers);
   }
   finalize(&ev);
 }
@@ -795,6 +882,7 @@ void Search::finalize_with(const std::vector<EvalFeatures> &asked,
 void Search::advance_root(const SearchState &true_next,
                           const std::vector<int> &new_history) {
   pending_ = nullptr;
+  batch_.clear();
   path_.clear();
   looks_ = 0;
   phase1_looks_ = -1;

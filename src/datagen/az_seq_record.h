@@ -53,7 +53,8 @@ using namespace az_search;
 enum PosType {
   POS_REAL,        // >=2 genuine choices: player policy + value + opp recorded
   POS_OPP1,        // opp-1 series oracle: move pinned but VALUE used -> value + opp
-  POS_FORCED_WIN,  // proven win at the root, but the NN is asked in-tree -> value + opp
+  POS_FORCED_WIN,  // proven win at the root, but the NN is asked in-tree -> policy
+                   // (every winning move alike) + value + opp
   POS_INSTA_WIN,   // hand-emptying move: terminal for the mover -> opp only
   POS_FORCED_PASS, // must pass: fused for the mover -> opp only
 };
@@ -93,6 +94,28 @@ static PosType classify_position(const Game &game, const std::vector<int> &legal
   // with 1 card, the hand-emptying single (insta-win) — both caught above; any
   // genuine ">=1 move" position with real cards has >=2 single plays.
   return POS_REAL;
+}
+
+// Move target for a proven win: every first move that keeps the win provable, alike.
+// The search proves wins only at its root; deeper down it follows the net's choice.
+static std::vector<std::pair<int, long>> winning_moves(const Game &game) {
+  const int mover = game.current_player();
+  const auto hand = game.player_hand(mover), discard = game.discard_pile();
+  const int opp_size = game.get_player_hand_size(1 - mover);
+  const int our_size = game.get_player_hand_size(mover);
+  std::vector<std::pair<int, long>> out;
+  for (int m : compute_legal_moves(hand, Move(kPASS))) {
+    if (m == kPASS) continue;
+    const auto &cost = MOVE_TO_CARDS[m];
+    if (cost[13] < our_size) {
+      if (opponent_can_respond(m, hand, discard, opp_size)) continue;
+      auto h = hand, d = discard;
+      for (int r = 0; r < 13; ++r) { h[r] -= cost[r]; d[r] += cost[r]; }
+      if (!find_forced_win(h, d, opp_size)) continue;
+    }
+    out.emplace_back(m, 1);
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------------------
@@ -254,7 +277,7 @@ static int backfill_values(const Game &game, int game_id, const int pts[2],
 
 // Advance through forced positions to the next real decision, recording exactly
 // the heads the search would query at each forced position (classify_position):
-// value-only player + opp at tablebase, value-only player + opp at forced-win, and opp only at
+// value-only player + opp at tablebase, player + opp at forced-win, and opp only at
 // insta-win / forced-pass when the observer could not tell. Returns the legal moves at the real
 // decision, or {} if the game ended first.
 static std::vector<int> advance_to_decision(Game &game, int game_id, int &turn,
@@ -273,7 +296,7 @@ static std::vector<int> advance_to_decision(Game &game, int game_id, int &turn,
       record_opp_sample(game, mover, fm, game_id, turn, hidx, os);
       ++turn;
     } else if (t == POS_FORCED_WIN) {
-      record_player_sample(game, mover, {}, game_id, turn, hidx, ps);  // value-only
+      record_player_sample(game, mover, winning_moves(game), game_id, turn, hidx, ps);
       record_opp_sample(game, mover, fm, game_id, turn, hidx, os);  // observer learns the loss
       ++turn;
     } else {  // POS_INSTA_WIN / POS_FORCED_PASS

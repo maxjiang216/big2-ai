@@ -33,6 +33,10 @@ struct NNOptions {
                       // by about 0.001, so results are equivalent, not identical
   int split_at = 0;   // batches of at least this many rows go in two halves, short
                       // search paths and long ones, so short ones carry less padding
+  int block_len = 16;  // most replies sharing one net row; longer lists take several
+                       // rows. 0: every position gets its own row
+  int block_at = 512;  // fewer block positions than this in a batch join the ordinary
+                       // rows: a second GPU call would cost more than it saves
   bool fuser = true;  // TorchScript's GPU kernel fuser: compiles kernels while running
                       // and starts over when the batch shape changes
   static NNOptions &get() { static NNOptions o; return o; }
@@ -56,17 +60,30 @@ public:
   std::vector<NetEval> eval_batch(const std::vector<int> &slot_ids,
                                   const std::vector<EvalFeatures> &feats);
 
+  // The same, writing the answer to feats[i] into *out[i]. in_block answers have only
+  // value and policy.
+  void eval_into(const std::vector<int> &slot_ids, const std::vector<EvalFeatures> &feats,
+                 const std::vector<NetEval *> &out);
+
   // Synchronous Evaluator interface (single-game path, slot 0).
   NetEval eval(const EvalFeatures &f) override {
     return eval_batch({0}, {f})[0];
   }
 
+  bool has_blocks() const { return has_blocks_; }
   torch::Device device() const { return device_; }
   int seq_cap() const { return seq_cap_; }
 
 private:
-  std::vector<NetEval> eval_one_batch(const std::vector<int> &slot_ids,
-                                      const std::vector<EvalFeatures> &feats);
+  // One net row per position.
+  void eval_rows(const std::vector<int> &slot_ids, const std::vector<EvalFeatures> &feats,
+                 const std::vector<NetEval *> &out);
+  void eval_one_batch(const std::vector<int> &slot_ids, const std::vector<EvalFeatures> &feats,
+                      const std::vector<NetEval *> &out);
+  // The in_block positions `rows` of the batch, replies sharing rows; fills `out`.
+  void eval_blocks(const std::vector<int> &rows, const std::vector<int> &slot_ids,
+                   const std::vector<EvalFeatures> &feats, const std::vector<NetEval *> &out);
+  bool has_blocks_ = false;  // older nets lack forward_block
   mutable torch::jit::Module net_;
   torch::Device device_;
   int n_layers_, n_heads_, head_dim_, d_model_, seq_cap_;

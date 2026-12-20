@@ -20,6 +20,7 @@
 // The hand-emptying auto-win and the eval-free root forced-WIN proof ARE ported.
 
 import {
+  kSeriesTarget,
   kUs, kPASS, handSize, azTransition, normalizeForcedPass, groupOppMoves,
   seriesValueAfterWin,
 } from './engine.js';
@@ -297,8 +298,10 @@ export class Search {
             oppSize: st.oppSize,
             ourSize: handSize(st.ourHand),
             ownerToMove: st.side === kUs,
-            myPts: st.myPts | 0,   // root player's series points (constant/game)
-            oppPts: st.oppPts | 0,
+            // A single-game net always sees 49-49, where a win is the series; the real
+            // score enters when its value is converted (applyEval).
+            myPts: this.convertNet ? kSeriesTarget - 1 : st.myPts | 0,
+            oppPts: this.convertNet ? kSeriesTarget - 1 : st.oppPts | 0,
             tokens: this.history.concat(this.pathTokens), // full move-id sequence
           },
         };

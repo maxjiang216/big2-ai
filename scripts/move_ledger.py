@@ -18,7 +18,7 @@ import numpy as np
 import pandas as pd
 import torch
 
-from nn.dataset_seq import SeqData, encode_exact_t, encode_thermo_t
+from nn.dataset_seq import SINGLE_GAME_PTS, SeqData, encode_exact_t, encode_thermo_t
 from nn.model_az import OPP_HEAD_DIM
 
 RANKS = "3 4 5 6 7 8 9 10 J Q K A 2".split()
@@ -43,6 +43,7 @@ def predict(data: SeqData, net) -> tuple[np.ndarray, np.ndarray]:
         hist = t(d["hist"][idx])
         hidden = net.forward_full(data.tokens[g:end, : max(1, int(hist.max()))].long())
         zero = torch.zeros(len(idx))
+        single = zero + SINGLE_GAME_PTS / 50
         beh = net.readout(
             hidden[t(d["grow"][idx] - g), hist],
             encode_exact_t(t(d["hand"][idx])),
@@ -50,8 +51,8 @@ def predict(data: SeqData, net) -> tuple[np.ndarray, np.ndarray]:
             t(d["osz"][idx]).float() / 16,
             t(d["usz"][idx]).float() / 16,
             zero,
-            zero,
-            zero,
+            single,
+            single,
         )[2]
         off = d["legal_off"][lo : hi + 1]
         row = np.repeat(np.arange(len(idx)), np.diff(off))

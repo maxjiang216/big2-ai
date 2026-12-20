@@ -35,7 +35,7 @@ for g, ms in hist.items():
     for h, m in enumerate(ms):
         seat = (first + h) % 2
         if prow.get((g, h)):
-            k = "real choice"
+            k = "move trained"  # real choices, and proven wins in data made after 2026-12-20
         elif total[m] != size[seat] and m != 0 and size[1 - seat] == 1:
             k = "opponent on 1 card"
         elif total[m] == size[seat]:

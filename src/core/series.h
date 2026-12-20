@@ -19,6 +19,9 @@
 // ---------------------------------------------------------------------------
 
 constexpr int kSeriesTarget = 50;
+// Both players' points in a game played on its own: at 49-49 any win ends the series,
+// so winning the game and winning the series are the same thing.
+constexpr int kSingleGamePts = kSeriesTarget - 1;
 
 // Points the winner scores given the loser's remaining card count.
 // 1..12 -> identity; 13 -> 20; 14 -> 30; 15 -> 40; 16 -> 50.

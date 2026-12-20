@@ -19,7 +19,7 @@ const read = (f) => JSON.parse(readFileSync(new URL(f, import.meta.url), 'utf8')
 const tbl = new MoveTable(read('./az_moves.json')), series = read('./series_v_gen5.json');
 const session = await ort.InferenceSession.create(MODEL, { intraOpNumThreads: 1, interOpNumThreads: 1 });
 
-async function net(f, pts = [0, 0]) {
+async function net(f, pts = [49, 49]) {
   const tokens = BigInt64Array.from(f.tokens.slice(-65), BigInt), h = new Float32Array(48), o = new Float32Array(48);
   tbl.encodeExact(f.ourHand, h, 0);
   tbl.encodeThermo(f.oppMax, o, 0);

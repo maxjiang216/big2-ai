@@ -79,6 +79,9 @@ def _ragged_np(col) -> tuple[np.ndarray, np.ndarray]:
     flat = col.values.to_numpy().astype(np.int64)
     return flat, off
 
+# Both players' points in a game played on its own (kSingleGamePts in series.h).
+SINGLE_GAME_PTS = 49
+
 
 class SeqData:
     """All generations' (games, player, opp) parquets merged into flat arrays.
@@ -129,10 +132,14 @@ class SeqData:
                 )  # [G, 2] seat-indexed series points at game start
             else:
                 pts = np.zeros((int(keep.sum()), 2), dtype=np.int64)  # legacy data
-            g_pts.append(pts)
             # game_id -> merged game row for THIS file's samples
             row_of_gid = {int(g): base + j for j, g in enumerate(gid[kept_rows])}
             p_parts.append(self._load_samples(pp, row_of_gid, player=True))
+            # Files from before 2026-12-20 store single games as 0-0. A plain win/loss
+            # target is the series target at 49-49, where any win ends the series.
+            if not pts.any() and np.isin(p_parts[-1]["value"], (0.0, 1.0)).all():
+                pts = np.full_like(pts, SINGLE_GAME_PTS)
+            g_pts.append(pts)
             o_parts.append(self._load_samples(op, row_of_gid, player=False))
             base += len(kept_rows)
             if i == 0:

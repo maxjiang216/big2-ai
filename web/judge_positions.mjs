@@ -26,7 +26,7 @@ for (const line of readFileSync(FILE, 'utf8').trim().split('\n')) {
   const v = JSON.parse(line), p = v.position;
   const s = new Search(tbl, { ourHand: p.hand, discard: p.discard, oppSize: p.oppCount, lastMove: p.lastMove, side: kUs, myPts: p.myPts, oppPts: p.oppPts },
     p.history, { sims: +SIMS, seriesTable, convertNet: true });
-  for (let i = 0; i < +SIMS; ++i) { const r = s.selectLeaf(); if (r) s.applyEval(await net(r.feat, [p.myPts, p.oppPts])); }
+  for (let i = 0; i < +SIMS; ++i) { const r = s.selectLeaf(); if (r) s.applyEval(await net(r.feat, [r.feat.myPts, r.feat.oppPts])); }
   s.finalize();
   const x = s.explain();
   const same = x.moveId === v.moveId;

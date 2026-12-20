@@ -120,13 +120,11 @@ struct ESlot {
   bool active = false;
   bool searching = false;
   bool waiting = false;   // has an outstanding leaf eval
-  LeafRequest pending;
   int pending_seat = 0;
   bool result_ready = false;
-  NetEval neval;
+  std::vector<NetEval> neval;           // answers, in the order asked
   bool ending = false;                  // sims done, waiting for the forced-line evals
   std::vector<EvalFeatures> forced;     // ... what was asked
-  std::vector<NetEval> forced_res;      // ... and the answers
   std::vector<EvalFeatures> ask;        // rows for the next flush (net of pending_seat)
   bool done = false;
   int winner = -1;
@@ -158,6 +156,10 @@ int main(int argc, char **argv) {
   const bool depth2_b = std::atoi(arg(argc, argv, "--depth2-b", "0"));
   const float skip_a = (float)std::atof(arg(argc, argv, "--skip-replies-a", "0.01"));
   const float skip_b = (float)std::atof(arg(argc, argv, "--skip-replies-b", "0.01"));
+  // Replies to a move in one net row (SearchConfig::blocks).
+  const bool blocks_a = std::atoi(arg(argc, argv, "--blocks-a", "0"));
+  const bool blocks_b = std::atoi(arg(argc, argv, "--blocks-b", "0"));
+  const int block_min = std::atoi(arg(argc, argv, "--block-min", "1"));
   const int slots_n = std::atoi(arg(argc, argv, "--slots", "512"));
   const unsigned base_seed = (unsigned)std::strtoul(arg(argc, argv, "--seed", "42"), nullptr, 10);
   std::string device_str = arg(argc, argv, "--device", "cuda");
@@ -190,6 +192,8 @@ int main(int argc, char **argv) {
   NNOptions::get().trim = std::atoi(arg(argc, argv, "--trim", "1"));
   NNOptions::get().fp16 = std::atoi(arg(argc, argv, "--fp16", "0"));
   NNOptions::get().fuser = std::atoi(arg(argc, argv, "--fuser", "1"));
+  NNOptions::get().block_len = std::atoi(arg(argc, argv, "--block-len", "16"));
+  NNOptions::get().block_at = std::atoi(arg(argc, argv, "--block-at", "512"));
   NNOptions::get().split_at = std::atoi(arg(argc, argv, "--split", "0"));
   torch::Device device = torch::kCPU;
   if (device_str == "cuda" || (device_str == "auto" && torch::cuda::is_available()))
@@ -295,13 +299,13 @@ int main(int argc, char **argv) {
         if (!s.result_ready) return;  // parked until the batch flush
         if (s.ending) {
           s.result_ready = false; s.waiting = false;
-          s.tree[s.pending_seat]->finalize_with(s.forced, s.forced_res);
+          s.tree[s.pending_seat]->finalize_with(s.forced, s.neval);
           commit_move(s, s.tree[s.pending_seat]->best_move(), /*from_cpu=*/false);
           s.searching = s.ending = false;
           continue;
         }
-        s.tree[s.pending_seat]->apply_eval(s.neval);
-        s.result_ready = false; s.waiting = false; ++s.sims_done;
+        s.tree[s.pending_seat]->apply_looks(s.neval);
+        s.result_ready = false; s.waiting = false; s.sims_done += (int)s.neval.size();
         continue;
       }
       if (s.game.is_over()) {
@@ -345,6 +349,8 @@ int main(int argc, char **argv) {
                 SearchConfig sc{1.5f, seat_sims, tseed, false};
                 sc.depth2 = useA ? depth2_a : depth2_b;
                 sc.skip_replies = useA ? skip_a : skip_b;
+                sc.blocks = useA ? blocks_a : blocks_b;
+                sc.block_min = block_min;
                 return sc;
               }());
         else
@@ -370,14 +376,19 @@ int main(int argc, char **argv) {
       }
       bool pushed = false;
       while (s.tree[mover]->wants_more(s.sims_done)) {
-        LeafRequest req = s.tree[mover]->select_leaf();
-        if (!req.needs_eval) { ++s.sims_done; continue; }
-        s.pending = std::move(req); s.pending_seat = mover;
+        s.ask = s.tree[mover]->select_looks();
+        if (s.ask.empty()) { ++s.sims_done; continue; }
+        s.pending_seat = mover;
         s.waiting = true;
-        if (batch_small) s.ask.assign(1, std::move(s.pending.feat));
-        else if (useA) { fl.aF.push_back(std::move(s.pending.feat)); fl.aS.push_back(idx); }
-        else if (b_is_seq) { fl.bF.push_back(std::move(s.pending.feat)); fl.bS.push_back(idx); }
-        else { fl.lF.push_back(std::move(s.pending.feat)); fl.lS.push_back(idx); }
+        s.neval.clear();
+        if (!batch_small) {
+          for (auto &f : s.ask) {
+            if (useA) { fl.aF.push_back(std::move(f)); fl.aS.push_back(idx); }
+            else if (b_is_seq) { fl.bF.push_back(std::move(f)); fl.bS.push_back(idx); }
+            else { fl.lF.push_back(std::move(f)); fl.lS.push_back(idx); }
+          }
+          s.ask.clear();
+        }
         pushed = true;
         break;
       }
@@ -401,6 +412,7 @@ int main(int argc, char **argv) {
         }
         s.ask = s.forced;
         s.pending_seat = mover;
+        s.neval.clear();
         s.ending = s.waiting = true;
         return;
       }
@@ -465,7 +477,6 @@ int main(int argc, char **argv) {
           (a ? fl.aS : fl.bS).push_back(i);
         }
         s.ask.clear();
-        s.forced_res.clear();
       }
       nnA.set_prefixes(rs[0], rh[0]);
       nnB->set_prefixes(rs[1], rh[1]);
@@ -499,23 +510,21 @@ int main(int argc, char **argv) {
         for (size_t i = 0; i < dv.size(); ++i) r[i].value = dv[i];
       }
       for (size_t i = 0; i < fl.aS.size(); ++i) {
-        if (slots[fl.aS[i]].ending) slots[fl.aS[i]].forced_res.push_back(r[i]);
-        else slots[fl.aS[i]].neval = r[i];
+        slots[fl.aS[i]].neval.push_back(r[i]);
         slots[fl.aS[i]].result_ready = true;
       }
     }
     if (!fl.bF.empty()) {
       auto r = nnB->eval_batch(fl.bS, fl.bF);
       for (size_t i = 0; i < fl.bS.size(); ++i) {
-        if (slots[fl.bS[i]].ending) slots[fl.bS[i]].forced_res.push_back(r[i]);
-        else slots[fl.bS[i]].neval = r[i];
+        slots[fl.bS[i]].neval.push_back(r[i]);
         slots[fl.bS[i]].result_ready = true;
       }
     }
     if (!fl.lF.empty()) {
       auto r = legB->eval_batch(fl.lF);
       for (size_t i = 0; i < fl.lS.size(); ++i) {
-        slots[fl.lS[i]].neval = r[i];
+        slots[fl.lS[i]].neval.push_back(r[i]);
         slots[fl.lS[i]].result_ready = true;
       }
     }
