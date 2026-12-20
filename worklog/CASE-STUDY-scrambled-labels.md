@@ -55,9 +55,28 @@ Per-model damage: `2026-12-19-web-cpu-search-rules/2026-12-19-02-model-bug-audit
 8. **Evaluations were right, conclusions were not.** Matches honestly said "no better". Each one
    then became a premise: redesign the net, change the objective, add heads, abandon self-play.
 
+## Which AI worked on what
+
+From the co-author line on each commit. Only the model named on a squashed commit is known, not who
+wrote each line or how much was the user's; session logs from before this one are gone.
+
+| Model | Commits | Bugs that entered there |
+|---|---|---|
+| none recorded | April: rules engine, greedy, PIMC | none of those below |
+| Sonnet 4.6 | May 3-6: first neural net pipeline | bomb ranks (393df5b) |
+| Opus 4.7 | May 6-31: `typed_search`, web app, `az_search` | scrambled labels and missing forced turns (4a32c93); three-ace full house in the UI (850676c) |
+| Opus 4.8 | June 17-19: transformer, `az_pi`, `az_ii`, new web player | mixed value scale (c2098f0); carried the label bug through a rewrite |
+| Opus 5 | August 8: codebase audit | found and fixed the bomb bug; its notes cite `az_selfplay.cpp` but not the label bug |
+| Opus 5.5 | December 19: replay view, measurements, label fix | none known yet; made the wrong diagnoses described below |
+
+This does not measure how good each model is. The tasks differed, later models had the earlier
+results to look at, and the December session was steered by the user's questions and by new
+measurements. Opus 5.5 also read the faulty function that day without noticing the bug, and
+wrote this table. What found it was an impossible number in a measurement, not reading code.
+
 ## Did AI-assisted coding contribute?
 
-Both commits are co-authored with Claude. What the record supports:
+Both commits that carried the bug are co-authored with Claude. What the record supports:
 
 - Large changes landed at once, so a subtle assumption in a helper was easy to miss in review.
 - The analysis was fluent. Each negative result got a plausible cause and a follow-up project,

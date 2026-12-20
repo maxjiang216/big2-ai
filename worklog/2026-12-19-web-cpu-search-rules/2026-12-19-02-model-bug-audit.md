@@ -56,3 +56,7 @@ Randomly forced moves, gen0 net (`runs/net-metrics-v2.log`, 2559 moves, claimed 
 rate): reply possible -0.062 +-0.018, no reply possible +0.003 +-0.075, passing +0.034 +-0.038.
 Passing against the usual move from the same deal: +0.115 +-0.046. Fits P: plays are underrated
 when the opponent might be stuck. Rerun on the `hidden-forced` nets to confirm.
+
+Run `clean-retries`: `scripts/run_clean_retries.sh`, starts when `hidden-forced` finishes. Generations
+2-4, auxiliary heads on/off, memory on/off (loss only), `az_ii` self-play fine-tune. Look for
+PROMOTED lines and each generation against `models/az_seq.pt`. Series nets not included.
