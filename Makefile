@@ -763,3 +763,17 @@ research: $(RESEARCH_BINS)
 
 clean:
 	rm -rf $(BUILD_DIR) $(BIN_DIR)
+
+# ============================================================================
+# bin/az_d2_parity — depth-2 search dump under a fixed fake net (torch-free),
+# compared with web/mcts.js by web/test_d2_parity.mjs
+# ============================================================================
+
+$(BUILD_DIR)/research/az_d2_parity.o: research/az_d2_parity.cpp | dirs
+	@mkdir -p $(BUILD_DIR)/research
+	$(CXX) $(CXXFLAGS) $(DEPFLAGS) $(INCLUDES) -c $< -o $@
+
+$(BIN_DIR)/az_d2_parity: $(CORE_OBJS) $(BUILD_DIR)/src/players/typed_search/move_grouping.o $(BUILD_DIR)/src/players/az_search/az_search.o $(BUILD_DIR)/research/az_d2_parity.o
+	$(CXX) $(CXXFLAGS) -o $@ $^ $(LDFLAGS)
+
+az_d2_parity: dirs $(BIN_DIR)/az_d2_parity
