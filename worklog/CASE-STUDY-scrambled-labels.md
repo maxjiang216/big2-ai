@@ -144,9 +144,10 @@ One generation, 20,000 clean self-play games, 1,500 paired deals per match (3,00
 This is the first self-play generation in the project to beat gen 0; the June ones scored about 48%.
 
 It also complicates the story. The two trained nets differ only in the forced turns, so those turns
-are worth about 8 points. Clean labels alone look worth about 1 point after one generation, but
-that is inferred from the two matches, not measured (run `labels-only`). The scrambled labels were
-the more shocking bug; the missing forced turns may have cost more strength.
+are worth about 8 points, given clean labels. These matches do not say what clean labels are worth:
+gen 0 itself had clean labels, and no net here was trained on scrambled ones. The assistant first
+read them as "labels matter less"; the user pointed out that this made no sense. Run `label-2x2`
+trains the two missing nets, scrambled labels with and without the forced turns.
 
 Not solved: the new net now expects too many passes (43% of replies against 36%), and its
 estimates after searching run about 15 points too high.
