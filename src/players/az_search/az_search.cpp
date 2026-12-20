@@ -210,7 +210,8 @@ void Search::expand_player(Node *n, const float *logits) {
     for (auto &e : n->edges) e.prior /= sum;
 }
 
-void Search::expand_opp(Node *n, const float *move_value, const float *logits) {
+void Search::expand_opp(Node *n, const float *move_value, const float *logits,
+                        bool keep_replies) {
   auto poss = compute_possible_moves(n->st.our_hand, n->st.discard, n->st.opp_size,
                                      Move(n->st.last_move), /*exclude_bombs=*/false);
   // Behavior priors over the plausible set (masked softmax via the opp head). Training counts
@@ -230,6 +231,21 @@ void Search::expand_opp(Node *n, const float *move_value, const float *logits) {
   }
   if (sum > 0)
     for (float &p : probs) p /= sum;
+
+  if (cfg_.depth2 && keep_replies) {
+    n->replies.reserve(poss.size());
+    for (std::size_t i = 0; i < poss.size(); ++i)
+      n->replies.push_back({poss[i], probs[i],
+                            MOVE_TO_CARDS[poss[i]][13] == n->st.opp_size
+                                ? loss_value(n->st)
+                                : move_value[az_opp_head_index(poss[i])]});
+  }
+  if (n->no_replies) {  // looked at before: only the replies were missing
+    n->no_replies = false;
+    unmerge(n);
+    return;
+  }
+  n->no_replies = cfg_.depth2 && !keep_replies;
 
   // Collapse response-equivalent opponent moves (full houses by triple rank,
   // bombs by rank and whether they end the game, in-range same-type merges) into one edge each. The whole
@@ -261,16 +277,6 @@ void Search::expand_opp(Node *n, const float *move_value, const float *logits) {
     }
     n->edges.push_back(Edge{rep, psum, nullptr});
   }
-  if (cfg_.depth2) {
-    n->replies.clear();
-    n->replies.reserve(poss.size());
-    for (std::size_t i = 0; i < poss.size(); ++i)
-      n->replies.push_back({poss[i], probs[i],
-                            MOVE_TO_CARDS[poss[i]][13] == n->st.opp_size
-                                ? loss_value(n->st)
-                                : move_value[az_opp_head_index(poss[i])]});
-  }
-
   // Per-edge value baseline q_a from the opp net's per-move value head, and the
   // node's leaf value as the prior-weighted mean Sum_a prior(a)*q_a (the
   // control-variate baseline — matches the priors, which is what makes the
@@ -551,7 +557,7 @@ EvalFeatures Search::features(const Node *n, std::vector<int> path) const {
 
 void Search::ask(Edge &e, std::vector<EvalFeatures> &out) {
   Node *c = resolve_child(path_.back(), e);
-  if (c->expanded) return;  // the game is over there: nothing to ask
+  if (c->expanded && !c->no_replies) return;  // the game is over there: nothing to ask
   std::vector<int> path = path_tokens_;
   path.push_back(e.move_id);
   if (e.fused_pass) path.push_back(kPASS);
@@ -675,7 +681,7 @@ std::vector<EvalFeatures> Search::select_looks() {
     path_.assign(1, root_);
     path_tokens_.clear();
     for (Edge &e : root_->edges)
-      if (!e.child || !e.child->expanded) ask(e, out);
+      if (unseen(e)) ask(e, out);
     int reply;
     float bar;
     if (out.empty()) {
@@ -724,7 +730,8 @@ std::vector<EvalFeatures> Search::select_looks() {
 void Search::apply_looks(const std::vector<NetEval> &answers) {
   if (batch_.empty()) { apply_eval(answers.at(0)); return; }
   for (std::size_t i = 0; i < batch_.size(); ++i) {
-    expand(batch_[i], answers.at(i));
+    const Node *parent = batch_paths_.empty() ? path_.back() : batch_paths_[i].back();
+    expand(batch_[i], answers.at(i), parent == root_);
     batch_[i]->N += 1;
   }
   if (batch_paths_.empty()) {
@@ -816,19 +823,19 @@ void Search::backup() {
   for (int i = (int)path_.size() - 1; i >= 0; --i) recompute_value(path_[i]);
 }
 
-void Search::expand(Node *n, const NetEval &e) {
+void Search::expand(Node *n, const NetEval &e, bool keep_replies) {
   n->expanded = true;
   if (n->st.side == kUs) {
     n->nn_value = e.value;
     n->value = e.value;
     expand_player(n, e.policy.data());  // may override (auto-win / tablebase fix)
   } else {
-    expand_opp(n, e.qa.data(), e.behavior.data());  // derives nn_value/value
+    expand_opp(n, e.qa.data(), e.behavior.data(), keep_replies);  // derives nn_value/value
   }
 }
 
 void Search::apply_eval(const NetEval &e) {
-  expand(pending_, e);
+  expand(pending_, e, !cfg_.blocks || path_.size() <= 2);
   backup();
   pending_ = nullptr;
 }

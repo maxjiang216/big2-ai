@@ -904,7 +904,7 @@ void test_depth2_matches_brute_force(bool blocks) {
 // The second phase fills the budget exactly, and the tree survives a real move.
 void test_depth2_budget_and_reuse(bool blocks, bool broad = false) {
   std::mt19937 rng(9);
-  int reused = 0;
+  int reused = 0, refreshed = 0;
   for (int i = 0; i < 100; ++i) {
     const SearchState root = random_position(rng);
     if (compute_legal_moves(root.our_hand, Move(root.last_move)).size() < 2 ||
@@ -931,6 +931,26 @@ void test_depth2_budget_and_reuse(bool blocks, bool broad = false) {
       if (e.fused_pass) hist.push_back(kPASS);
       s.advance_root(next, hist);
       assert(s.num_nodes() < nodes);
+      if (broad && !s.root_node()->edges.empty()) {  // looking again keeps what hangs below
+        auto below = [&] {
+          std::vector<std::pair<int, int>> v;
+          for (const Edge &c : s.root_node()->edges)
+            if (c.child) for (const Edge &x : c.child->edges) if (x.child) v.push_back({c.move_id, x.move_id});
+          std::sort(v.begin(), v.end());
+          return v;
+        };
+        const auto had = below();
+        bool missing = false;
+        for (const Edge &c : s.root_node()->edges) missing |= c.child && c.child->no_replies;
+        const auto asked = s.select_looks();
+        HashEval again;
+        std::vector<NetEval> answers;
+        for (const EvalFeatures &f : asked) answers.push_back(again.eval(f));
+        if (!asked.empty()) s.apply_looks(answers);
+        const auto has = below();
+        if (missing) assert(std::includes(has.begin(), has.end(), had.begin(), had.end()));
+        refreshed += missing && !had.empty();
+      }
       HashEval ev2;
       s.run(ev2);
       const Node *r = s.root_node();
@@ -939,12 +959,16 @@ void test_depth2_budget_and_reuse(bool blocks, bool broad = false) {
           double p = 0.0;
           for (const Edge &x : c.child->edges) p += x.prior;
           assert(std::abs(p - 1.0) < 1e-3);  // nothing lost by unmerging
+          assert(!c.child->no_replies);
+          assert(c.child->edges.size() ==
+                 compute_possible_moves(c.child->st.our_hand, c.child->st.discard, c.child->st.opp_size,
+                                        Move(c.child->st.last_move), false).size());
         }
       ++reused;
       break;
     }
   }
-  assert(reused > 20);
+  assert(reused > 20 && (refreshed > 5) == broad);
 }
 
 // What is asked for together hangs from one position: the lines agree except for each

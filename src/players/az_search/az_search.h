@@ -139,7 +139,9 @@ struct Edge {
 static_assert(sizeof(Edge) == 24);
 
 // One possible opponent reply before merging; kept so that a node can be unmerged
-// when it becomes a child of the root (depth2 only).
+// when it becomes a child of the root (depth2 only). There can be over a hundred, most of
+// what a tree weighs, so with cfg.blocks only children of the root keep them; a deeper
+// node that becomes one is looked at again (Node::no_replies).
 struct Reply {
   int move_id;
   float prior;
@@ -161,6 +163,7 @@ struct Node {
   SearchState st;
   bool expanded = false;
   bool terminal = false;
+  bool no_replies = false;   // blocks: opponent node whose `replies` were not kept
   bool opened = false;       // broad: our moves here were asked for together
   int forced_win_move = -1;  // player node we can win from outright (incl. DS8)
   float nn_value = 0.5f;     // leaf estimate, P(root wins)
@@ -249,7 +252,7 @@ private:
   float loss_value(const SearchState &s) const;
   void finalize_terminal(Node *n);
   void expand_player(Node *n, const float *logits);
-  void expand_opp(Node *n, const float *move_value, const float *logits);
+  void expand_opp(Node *n, const float *move_value, const float *logits, bool keep_replies);
   void build_groups(Node *n);
   void apply_root_forced_win();
   void forced_expand_root(Evaluator &ev);  // NN-valued unbeatable-move extension
@@ -261,7 +264,12 @@ private:
   // Replies from this index on (sorted by probability) are too unlikely to look at.
   int skipped_from(const Node *n) const;
   EvalFeatures features(const Node *n, std::vector<int> path) const;
-  void expand(Node *n, const NetEval &e);
+  // keep_replies: for a child of the root, and everywhere without cfg.blocks.
+  void expand(Node *n, const NetEval &e, bool keep_replies);
+  // This root move still has to be looked at, for the first time or for its replies.
+  static bool unseen(const Edge &e) {
+    return !e.child || !e.child->expanded || e.child->no_replies;
+  }
   bool finished(const Edge &e) const;  // every reply to this root move is checked
   void unmerge(Node *n);
   // First-phase step: the root move to look at next, or null when all are finished
