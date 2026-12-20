@@ -653,9 +653,28 @@ export class Search {
   applyRootForcedWin() {
     const n = this.root;
     if (n.terminal) return;
-    if (n.st.lastMove !== kPASS) return;        // need the initiative (lead)
-    const seq = this.findForcedWin(n.st.ourHand, n.st.discard, n.st.oppSize);
-    if (seq) { n.forcedWinMove = seq[0]; n.value = this.winValue(n.st); }
+    const { ourHand, discard, oppSize, lastMove } = n.st;
+    if (lastMove === kPASS) {
+      const seq = this.findForcedWin(ourHand, discard, oppSize);
+      if (seq) { n.forcedWinMove = seq[0]; n.value = this.winValue(n.st); }
+      return;
+    }
+    // Answering a trick: a move the opponent cannot beat gives us the lead with
+    // them still at oppSize, so a forced win from there is a win now.
+    const ub = this.oppUpperBound(ourHand, discard);
+    const legal = this.tbl.computeLegalMoves(ourHand, lastMove)
+      .filter((m) => m !== kPASS)
+      .sort((a, b) => this.tbl.moves[b].total - this.tbl.moves[a].total || a - b);
+    for (const m of legal) {
+      if (this.tbl.opponentCanRespond(m, ub, oppSize)) continue;
+      const cost = this.tbl.moves[m].cards;
+      const nh = ourHand.slice(), nd = discard.slice();
+      for (let r = 0; r < 13; ++r) { nh[r] -= cost[r]; nd[r] += cost[r]; }
+      if (handSize(nh) === 0 || this.findForcedWin(nh, nd, oppSize)) {
+        n.forcedWinMove = m; n.value = this.winValue(n.st);
+        return;
+      }
+    }
   }
 
   finalize() { this.applyRootForcedWin(); }

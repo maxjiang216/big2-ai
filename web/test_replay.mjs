@@ -68,6 +68,19 @@ for (let g = 0; g < 150; ++g) {
 const proven = search([1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1], 2, kPASS, 20).explain();
 assert.equal(moveLabel(tbl.moves[proven.moveId]), 'Single 2');
 reasons.add(proven.reason);
+// Saved game 2026-12-20, ply 6: answering Single 7 with 44 55 J AAA, the bomb AAA+J
+// cannot be beaten and leaves Sisters 44-55 to go out. Plain search had played the J
+// (49 visits to 48). The proof must hold on a response, not only on a lead.
+{
+  const st = { ourHand: [0, 2, 2, 0, 0, 0, 0, 0, 1, 0, 0, 3, 0], discard: [1, 1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0],
+               oppSize: 14, lastMove: 5, side: kUs };
+  const s = new Search(tbl, st, [341, 0, 1, 2, 4, 5], { sims: 100 });
+  for (let i = 0; i < 100; ++i) { const r = s.selectLeaf(); if (r) s.applyEval(fakeNet()); }
+  s.finalize();
+  const x = s.explain();
+  assert.equal(x.reason, 'forced-win');
+  assert.equal(moveLabel(tbl.moves[x.moveId]), 'Bomb AAA+J');
+}
 for (const r of ['finish', 'forced-win', 'solver', 'only-move', 'search']) assert.ok(reasons.has(r), `never saw ${r}`);
 
 // A human turn is analysed from the human's side only.
