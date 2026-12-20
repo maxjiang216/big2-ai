@@ -97,7 +97,7 @@ Self-play, 5,000 games, 2,048 slots, bug fixed:
 - Self-play: same seed. The first decision of a game is the same position in every run.
   Half precision moved 0.9% of the visits there and changed 3% of first moves. Game
   length (17.9), rows, mean value and visit concentration agree; so do the loader's checks.
-- Half precision on both sides of a match left 94 to 95% of 3,000 games fully identical and
+- Half precision on both sides of a match left 98% of 3,000 games fully identical and
   changed at most 7 results: 1,501 or 1,502 wins against 1,502. A half against full
   precision match was not played; do one before adopting 4 or 5.
 
