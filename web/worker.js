@@ -94,11 +94,11 @@ async function chooseMove(msg) {
   const search = new Search(tbl, root, msg.history || [], {
     sims, training: false, seriesTable, convertNet: true, depth2,
   });
-  let lastReport = 0;
+  let lastReport = 0, evals = 0, netMs = 0, stop = 'looks';
   for (let looks = 0; search.wantsMore(looks);) {
     if (cancelled.has(msg.reqId)) throw new Error('cancelled');
     const spent = performance.now() - t0;
-    if (depth2 && search.phase1Looks >= 0 && spent > timeMs) break;   // time is up
+    if (depth2 && search.phase1Looks >= 0 && spent > timeMs) { stop = 'time'; break; }   // time is up
     if (looks - lastReport >= 50) {   // progress: looks or time, whichever is further along
       lastReport = looks;
       const f = Math.min(0.99, Math.max(looks / sims, depth2 ? spent / timeMs : 0));
@@ -108,9 +108,17 @@ async function chooseMove(msg) {
     looks += Math.max(1, asked.length);
     if (!asked.length) continue;
     const answers = [];
+    const tn = performance.now();
     for (const f of asked) answers.push(await evalLeaf(f));
+    netMs += performance.now() - tn;
+    evals += asked.length;
     search.applyLooks(answers);
   }
+  const ms = performance.now() - t0;
+  // Timing for tuning the budget: open the browser console (F12).
+  console.log(`[cpu search] ${ms.toFixed(0)} ms, ${search.looks} looks (phase 1: ${search.phase1Looks}), ` +
+    `${evals} net calls at ${evals ? (netMs / evals).toFixed(2) : '-'} ms each, ` +
+    `${(ms - netMs).toFixed(0)} ms outside the net, stopped by ${search.phase1Looks < 0 && depth2 ? 'phase 1' : stop}`);
   search.finalize();
   return search.explain();
 }
