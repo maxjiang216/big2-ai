@@ -135,6 +135,8 @@ class SeqData:
             p_parts.append(self._load_samples(pp, row_of_gid, player=True))
             o_parts.append(self._load_samples(op, row_of_gid, player=False))
             base += len(kept_rows)
+            if i == 0:
+                self.n_newest = base  # game rows [0, n_newest) are from file 0
 
         self.tokens = torch.from_numpy(np.concatenate(g_tok))  # [G, 64] int16
         self.glen = torch.from_numpy(np.concatenate(g_len).astype(np.int64))
@@ -512,16 +514,16 @@ def make_seq_split(
     validate: bool = True,
     series_v: str | None = None,
 ) -> tuple[SeqLoader, SeqLoader]:
-    """(train_loader, val_loader) split by GAME over the merged dataset. When
-    series_v is given, per-game natural-frequency importance weights are attached
+    """(train_loader, val_loader) split by GAME. Validation games come only from the
+    newest file: a net warm-started from an earlier generation has already trained on
+    older games, so they would make it look better than it is. When series_v is given, per-game natural-frequency importance weights are attached
     (else all weights are 1)."""
     data = SeqData(triples, mix_decay=mix_decay, seed=seed, validate=validate)
     if series_v:
         data.compute_game_weights(series_v)
     rng = np.random.default_rng(seed)
-    perm = rng.permutation(data.G)
-    n_val = max(1, int(data.G * val_frac))
-    val_rows, train_rows = perm[:n_val], perm[n_val:]
+    val_rows = rng.permutation(data.n_newest)[: max(1, int(data.n_newest * val_frac))]
+    train_rows = np.setdiff1d(np.arange(data.G), val_rows)
     return (
         SeqLoader(data, train_rows, batch_games, device, shuffle=True),
         SeqLoader(data, val_rows, batch_games, device, shuffle=False),
