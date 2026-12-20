@@ -5,7 +5,9 @@
 // Each game is normal self-play up to a random turn. There a legal move is forced,
 // drawn evenly across first-instinct bands (not by how good it looks, which would
 // select overestimates), and the hand is played out normally. That gives claimed
-// against real win rates for moves the net likes and for moves it ignores.
+// against real win rates for moves the net likes and for moves it ignores. Half the
+// time the draw is even across move classes instead. The usual move is also played
+// out from the same deal, so class comparisons do not carry the luck of the deal.
 import { readFileSync } from 'fs';
 import ort from 'onnxruntime-node';
 import { MoveTable, kPASS, kUs, handSize } from './engine.js';
@@ -48,6 +50,8 @@ function apply(g, mv) {                        // true when the hand is over
   g.last = mv; g.turn = 1 - g.turn;
   return false;
 }
+const KINDS = ['pass', 'single', 'pair', 'triple', 'full house', 'bomb'];
+const kindOf = (id) => KINDS[tbl.moves[id].combo] ?? (tbl.moves[id].combo <= 14 ? 'straight' : 'sisters+');
 const usual = { seriesTable: series, convertNet: true };
 
 for (let k = 0; k < GAMES; ++k) {
@@ -77,11 +81,20 @@ for (let k = 0; k < GAMES; ++k) {
         out.score = Math.max(...v) - Math.min(...v);
       }
       if (ply >= at && !out.probe) {
-        const bands = BANDS.map((hi, i) => x.candidates.filter((c) => c.prior < hi && c.prior >= (BANDS[i - 1] ?? 0))).filter((b) => b.length);
+        const byClass = rng() < 0.5;
+        const bands = byClass
+          ? [...new Set(x.candidates.map((c) => kindOf(c.moveId)))].map((t) => x.candidates.filter((c) => kindOf(c.moveId) === t))
+          : BANDS.map((hi, i) => x.candidates.filter((c) => c.prior < hi && c.prior >= (BANDS[i - 1] ?? 0))).filter((b) => b.length);
         const band = bands[Math.floor(rng() * bands.length)], pick = band[Math.floor(rng() * band.length)];
         // Claims on the plain hand-win scale: at first glance, and after 100 looks.
-        const only = await think(g, {}, pick.moveId), c = only.root.edges[0].child;
-        out.probe = { prior: pick.prior, glance: c.nnValue, searched: c.value, usual: pick.moveId === x.moveId, me: g.turn };
+        const claim = async (id) => { const e = (await think(g, {}, id)).root.edges[0]; return { glance: e.child.nnValue, searched: e.child.value, noReply: e.fusedPass }; };
+        const c = await claim(pick.moveId);
+        out.probe = { prior: pick.prior, ...c, usual: pick.moveId === x.moveId, me: g.turn, kind: kindOf(pick.moveId), lead: g.last === kPASS, hand: handSize(g.hands[g.turn]), oppHand: handSize(w) };
+        if (!out.probe.usual) {
+          const u = await claim(x.moveId), h = { ...g, hands: g.hands.map((v) => v.slice()), discard: g.discard.slice(), history: g.history.slice() };
+          for (let m = x.moveId; !apply(h, m);) m = (await think(h, usual)).bestMove();
+          out.probe.ref = { kind: kindOf(x.moveId), glance: u.glance, searched: u.searched, real: h.turn === g.turn ? 1 : 0 };
+        }
         mv = pick.moveId;
       }
     }

@@ -65,7 +65,7 @@ under 1%, it claimed 0.62 and won 0.52, the usual pick won 0.79. From 1% up: no 
 
 `web/net_metrics.mjs MODEL GAMES SEED` + `net_metrics_summary.py`: per-net health check
 (claimed vs real by instinct on forced moves, unlooked moves, opponent prediction, score
-sensitivity). Baseline run `net-metrics-shipped`, 2000 games.
+sensitivity). Baseline run `net-metrics-v2`, 3000 games (v1 lacked move classes).
 
 Next: fine-tune trial from the shipped net. A = self-play as today, B = depth 2 + eval with
 pause-and-resume pruning, C = B + one forced rare move per game. Compare on these metrics.
