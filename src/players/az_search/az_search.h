@@ -125,16 +125,15 @@ struct Node;
 // There are far more of these than nodes, so they are kept small.
 struct Edge {
   Edge(int move, float p, Node *c = nullptr)
-      : move_id(move), prior(p), child(c), contender_looks(0), fused_pass(false) {}
+      : move_id(move), prior(p), child(c) {}
   int move_id;
   float prior;
   Node *child;              // owned by this edge (plain tree)
   float move_value = 0.5f;  // opp-parent edges: NN per-move value q_a baseline
-  int contender_looks : 24;  // depth2: looks given after the first phase
-  bool fused_pass : 1;       // transition fused a forced kPASS: the edge's token
-                             // suffix is {move_id, kPASS} (at most one fuse —
-                             // after a fused pass the side to move holds the
-                             // lead, where passing is never forced)
+  bool fused_pass = false;  // transition fused a forced kPASS: the edge's token
+                            // suffix is {move_id, kPASS} (at most one fuse —
+                            // after a fused pass the side to move holds the
+                            // lead, where passing is never forced)
 };
 static_assert(sizeof(Edge) == 24);
 
@@ -300,6 +299,7 @@ private:
                                                  // children of path_.back()
   std::vector<std::vector<Node *>> batch_paths_;  // line_cut: root..parent of each
   std::vector<Node *> path_;                     // root..leaf for current sim
+  std::vector<int> contender_looks_;             // per root edge: second-phase looks
   int stage_ = 0;                                // line_cut: 0, 1, 2 for 4x, 2x, 1x
   bool settled_ = false;                         // line_cut: no line left to look at
   std::vector<int> history_;                     // game start -> root (prefix)

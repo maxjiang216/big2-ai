@@ -526,8 +526,9 @@ Edge *Search::select_contender() {
   });
   const bool late = 2 * looks_ > cfg_.sims + phase1_looks_;
   top.resize(std::min<std::size_t>(top.size(), late ? 2 : 4));
-  return *std::min_element(top.begin(), top.end(), [](const Edge *a, const Edge *b) {
-    return a->contender_looks < b->contender_looks;
+  contender_looks_.resize(root_->edges.size());  // zeros, the first time
+  return *std::min_element(top.begin(), top.end(), [this](const Edge *a, const Edge *b) {
+    return contender_looks_[a - root_->edges.data()] < contender_looks_[b - root_->edges.data()];
   });
 }
 
@@ -622,7 +623,7 @@ void Search::ask_broad(std::vector<EvalFeatures> &out) {
     if (!next) break;
     step_into(*next);
   }
-  top->contender_looks += std::max<long>(1, (long)out.size());
+  contender_looks_[top - root_->edges.data()] += std::max(1, (int)out.size());
 }
 
 void Search::step_back() {
@@ -775,7 +776,7 @@ LeafRequest Search::select_leaf() {
       if (!e) {
         if (phase1_looks_ < 0) phase1_looks_ = looks_ - 1;
         e = select_contender();
-        if (e) ++e->contender_looks;
+        if (e) ++contender_looks_[e - root_->edges.data()];
       }
     } else if (forced_reply >= 0) {
       e = &cur->edges[forced_reply];
@@ -1061,7 +1062,7 @@ void Search::advance_root(const SearchState &true_next,
     release(old_root);
   }
   history_ = new_history;
-  for (Edge &e : root_->edges) e.contender_looks = 0;
+  contender_looks_.clear();
   if (cfg_.depth2) {
     for (Edge &e : root_->edges)
       if (e.child && e.child->expanded && !e.child->terminal) unmerge(e.child);
