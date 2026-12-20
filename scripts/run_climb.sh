@@ -21,7 +21,7 @@ OUT=${OUT:?} NET=${NET:-seq} FROM=${FROM:-} FROM_GEN=${FROM_GEN:-0} PATIENCE=${P
 GAMES=${GAMES:-20000} MAX_GAMES=${MAX_GAMES:-80000} SIMS=${SIMS:-200} HEADROOM_EVERY=${HEADROOM_EVERY:-5} TEACHER_GAMES=${TEACHER_GAMES:-50000} EPOCHS=${EPOCHS:-10} LR=${LR:-1e-4} DEALS=${DEALS:-1500} CHAMP_DEALS=${CHAMP_DEALS:-3000}
 TEACHER_EPOCHS=${TEACHER_EPOCHS:-30}
 PY=.venv/bin/python CHAMP=models/${OUT}_champ.pt STATE=logs/$OUT.state PROGRESS=logs/${OUT}_progress.tsv
-SEARCH="--fuser 0 --slots 2048 --device cuda" REF=models/az_seq_group.pt
+SEARCH="--fuser 0 --slots 2048 --threads 8 --device cuda" REF=models/az_seq_group.pt
 mkdir -p logs
 # The same net as models/az_seq.pt, saved with the entry point for shared rows.
 [[ -s $REF ]] || $PY -m scripts.reexport_seq models/az_seq.pt "$REF" || { echo "ABORT: no reference net"; exit 1; }
