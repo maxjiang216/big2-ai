@@ -121,6 +121,11 @@ struct SearchConfig {
   // as tied, and the net's prior breaks the tie (guards against a tiny-prior move
   // winning on noise). 0: off. Changes only best_move(), not root_visits().
   float tie_margin = 0.0f;
+  // broad: second phase by UCB over every root move, paused ones included, instead of
+  // turns among the top 4/2 finished moves: value + ucb_c * sqrt(ln(T + 1) / (1 + n)),
+  // n = the move's second-phase looks, T = theirs in all. A paused move that is picked
+  // has its unchecked replies looked at first. No priors. 0: off.
+  float ucb_c = 0.0f;
   int reply_group = 8;  // broad: most replies asked for together below the first phase
   // Proven wins (prove_forced_win) at every node of ours: how many moves the
   // opponent could answer a proven line may contain. 0: only unbeatable moves.
@@ -281,6 +286,7 @@ private:
   }
   bool finished(const Edge &e) const;  // every reply to this root move is checked
   void unmerge(Node *n);
+  Edge *select_ucb(bool finished_only);
   // First-phase step: the root move to look at next, or null when all are finished
   // or paused. `reply` is the edge index below it, or -1 to look at the move itself.
   // `bar`, if given, gets the value of the best finished move (-1: none yet).

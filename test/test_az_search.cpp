@@ -915,6 +915,37 @@ SearchState random_position(std::mt19937 &rng) {
   return s;
 }
 
+// ucb_c: the second phase may finish paused moves; the move played is still finished.
+void test_ucb_phase2() {
+  std::mt19937 rng(17);
+  long done_plain = 0, done_ucb = 0;
+  int checked = 0;
+  for (int i = 0; i < 80; ++i) {
+    const SearchState root = random_position(rng);
+    if (compute_legal_moves(root.our_hand, Move(root.last_move)).size() < 2 ||
+        az_definitive_move(root, true)) continue;
+    for (float c : {0.0f, 0.1f}) {
+      HashEval ev;
+      SearchConfig cfg{1.5f, 300, 0, false};
+      cfg.depth2 = cfg.blocks = cfg.broad = true;
+      cfg.ucb_c = c;
+      Search s(root, {}, cfg);
+      s.run(ev);
+      if (s.root_node()->forced_win_move != -1) break;
+      int finished = 0;
+      const Edge *played = nullptr;
+      for (const Edge &e : s.root_node()->edges) {
+        if (s.is_finished(e)) ++finished;
+        if (e.move_id == s.best_move()) played = &e;
+      }
+      assert(played && s.is_finished(*played));
+      (c > 0.0f ? done_ucb : done_plain) += finished;
+      if (c > 0.0f) ++checked;
+    }
+  }
+  assert(checked > 30 && done_ucb > done_plain);
+}
+
 // root_visits(tau): a sharper tau keeps the order and gives the top move more.
 void test_root_visits_tau() {
   std::mt19937 rng(13);
@@ -1209,6 +1240,7 @@ void test_line_cut() {
 void run_az_search_tests() {
   test_tie_margin();
   test_root_visits_tau();
+  test_ucb_phase2();
   for (bool blocks : {false, true}) {
     test_depth2_matches_brute_force(blocks);
     test_depth2_budget_and_reuse(blocks);

@@ -531,7 +531,25 @@ Edge *Search::next_unchecked(int &reply, float *bar) {
 
 // Second phase: four best finished moves share the first half of what is left of the
 // budget, the best two the second half. Priors play no part.
+Edge *Search::select_ucb(bool finished_only) {
+  contender_looks_.resize(root_->edges.size());  // zeros, the first time
+  long total = 0;
+  for (int n : contender_looks_) total += n;
+  const double lg = std::log((double)total + 1.0);
+  Edge *pick = nullptr;
+  double best = -1e9;
+  for (Edge &e : root_->edges) {
+    if (!e.child || !e.child->expanded || e.child->terminal) continue;
+    if (finished_only && !finished(e)) continue;
+    const int n = contender_looks_[&e - root_->edges.data()];
+    const double u = (double)e.child->value + cfg_.ucb_c * std::sqrt(lg / (1.0 + n));
+    if (u > best) { best = u; pick = &e; }
+  }
+  return pick;
+}
+
 Edge *Search::select_contender() {
+  if (cfg_.ucb_c > 0.0f) return select_ucb(true);
   std::vector<Edge *> top;
   for (Edge &e : root_->edges)
     if (finished(e) && !e.child->terminal) top.push_back(&e);
@@ -735,6 +753,25 @@ std::vector<EvalFeatures> Search::select_looks() {
         }
       } else if (!mv && cfg_.broad) {
         if (phase1_looks_ < 0) phase1_looks_ = looks_;
+        // UCB may pick a paused move: look at its unchecked replies first.
+        if (Edge *u = cfg_.ucb_c > 0.0f ? select_ucb(false) : nullptr; u && !finished(*u)) {
+          step_into(*u);
+          Node *n = u->child;
+          const int tail = skipped_from(n);
+          for (int i = 0; i < tail && (int)out.size() < cfg_.reply_group; ++i) {
+            Edge &e = n->edges[i];
+            if ((e.child && e.child->expanded) || MOVE_TO_CARDS[e.move_id][13] == n->st.opp_size)
+              continue;
+            ask(e, out);
+          }
+          contender_looks_[u - root_->edges.data()] += std::max(1, (int)out.size());
+          if (out.empty()) {  // every reply was born finished: values above are fresh
+            ++looks_;
+            return out;
+          }
+          looks_ += (int)out.size();
+          return out;
+        }
         ask_broad(out);
         if (out.empty()) {  // the line ended in a finished game, or there is none to follow
           ++looks_;
