@@ -25,6 +25,19 @@
 
 namespace az_search {
 
+// Speed settings, the same for every evaluator in the process.
+struct NNOptions {
+  bool trim = true;   // hand the net only as much cached prefix as the batch needs
+                      // (the rest is masked out anyway: same maths, rounding aside)
+  bool fp16 = false;  // run the leaf pass in half precision on the GPU: values move
+                      // by about 0.001, so results are equivalent, not identical
+  int split_at = 0;   // batches of at least this many rows go in two halves, short
+                      // search paths and long ones, so short ones carry less padding
+  bool fuser = true;  // TorchScript's GPU kernel fuser: compiles kernels while running
+                      // and starts over when the batch shape changes
+  static NNOptions &get() { static NNOptions o; return o; }
+};
+
 class NNEvaluator : public Evaluator {
 public:
   NNEvaluator(const std::string &model_path, torch::Device device,
@@ -52,6 +65,8 @@ public:
   int seq_cap() const { return seq_cap_; }
 
 private:
+  std::vector<NetEval> eval_one_batch(const std::vector<int> &slot_ids,
+                                      const std::vector<EvalFeatures> &feats);
   mutable torch::jit::Module net_;
   torch::Device device_;
   int n_layers_, n_heads_, head_dim_, d_model_, seq_cap_;
