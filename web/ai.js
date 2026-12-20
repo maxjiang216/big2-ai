@@ -29,6 +29,10 @@ const Big2 = (() => {
       if (msg.type === 'move' && msg.reqId != null) {
         const p = pending.get(msg.reqId);
         if (p) { pending.delete(msg.reqId); p.resolve(msg.info); }
+        const t = msg.info && msg.info.timing;
+        if (t) console.log(`[cpu search] ${t.ms} ms, ${t.looks} looks (phase 1: ${t.phase1}), ` +
+          `${t.evals} net calls at ${t.msPerEval} ms each, ${t.outsideNetMs} ms outside the net, ` +
+          `stopped by ${t.stop}`);
         return;
       }
       if (msg.type === 'progress') {

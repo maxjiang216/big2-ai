@@ -115,12 +115,13 @@ async function chooseMove(msg) {
     search.applyLooks(answers);
   }
   const ms = performance.now() - t0;
-  // Timing for tuning the budget: open the browser console (F12).
-  console.log(`[cpu search] ${ms.toFixed(0)} ms, ${search.looks} looks (phase 1: ${search.phase1Looks}), ` +
-    `${evals} net calls at ${evals ? (netMs / evals).toFixed(2) : '-'} ms each, ` +
-    `${(ms - netMs).toFixed(0)} ms outside the net, stopped by ${search.phase1Looks < 0 && depth2 ? 'phase 1' : stop}`);
+  const timing = {   // for tuning the budget; ai.js prints it, saved games keep it
+    ms: Math.round(ms), looks: search.looks, phase1: search.phase1Looks, evals,
+    msPerEval: evals ? +(netMs / evals).toFixed(2) : null, outsideNetMs: Math.round(ms - netMs),
+    stop: depth2 && search.phase1Looks < 0 ? 'phase 1' : stop, sims, timeMs: depth2 ? timeMs : null,
+  };
   search.finalize();
-  return search.explain();
+  return { ...search.explain(), timing };
 }
 
 // Searches run strictly one at a time: an ONNX session cannot run concurrently,
