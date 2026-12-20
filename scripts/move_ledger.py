@@ -19,6 +19,7 @@ import pandas as pd
 import torch
 
 from nn.dataset_seq import SeqData, encode_exact_t, encode_thermo_t
+from nn.model_az import OPP_HEAD_DIM
 
 RANKS = "3 4 5 6 7 8 9 10 J Q K A 2".split()
 KINDS = ["pass", "single", "pair", "triple", "full house", "bomb"]
@@ -26,14 +27,24 @@ KINDS = ["pass", "single", "pair", "triple", "full house", "bomb"]
 
 @torch.no_grad()
 def predict(data: SeqData, net) -> tuple[np.ndarray, np.ndarray]:
-    """[turns, slots] probabilities over the observer's possible moves, and targets."""
+    """[turns, slots] probabilities over the observer's possible moves, and targets.
+
+    The history is read once per game and shared by all its turns (the net only looks
+    back, so a turn sees the same thing as when its history is read alone)."""
     d, t = data.o, torch.as_tensor
-    out = []
-    for idx in np.array_split(np.arange(len(d["grow"])), len(d["grow"]) // 1024 + 1):
+    out = np.empty((len(d["grow"]), OPP_HEAD_DIM), dtype=np.float32)
+    # Rows are sorted by game: csr[g]:csr[g + 1] are the turns of game g.
+    for g in range(0, data.G, 256):
+        end = min(g + 256, data.G)
+        lo, hi = d["csr"][g], d["csr"][end]
+        if lo == hi:
+            continue
+        idx = np.arange(lo, hi)
+        hist = t(d["hist"][idx])
+        hidden = net.forward_full(data.tokens[g:end, : max(1, int(hist.max()))].long())
         zero = torch.zeros(len(idx))
-        beh = net(
-            data.tokens[t(d["grow"][idx])].long(),
-            t(d["hist"][idx]),
+        beh = net.readout(
+            hidden[t(d["grow"][idx] - g), hist],
             encode_exact_t(t(d["hand"][idx])),
             encode_thermo_t(t(d["oppmax"][idx])),
             t(d["osz"][idx]).float() / 16,
@@ -42,12 +53,12 @@ def predict(data: SeqData, net) -> tuple[np.ndarray, np.ndarray]:
             zero,
             zero,
         )[2]
+        off = d["legal_off"][lo : hi + 1]
+        row = np.repeat(np.arange(len(idx)), np.diff(off))
         mask = torch.zeros_like(beh, dtype=torch.bool)
-        for r, i in enumerate(idx):
-            a, b = d["legal_off"][i], d["legal_off"][i + 1]
-            mask[r, t(d["legal_flat"][a:b])] = True
-        out.append(beh.masked_fill(~mask, -torch.inf).softmax(-1).numpy())
-    return np.concatenate(out), d["target"]
+        mask[t(row), t(d["legal_flat"][off[0] : off[-1]])] = True
+        out[lo:hi] = beh.masked_fill(~mask, -torch.inf).softmax(-1).numpy()
+    return out, d["target"]
 
 
 def ledger(p: np.ndarray, played: np.ndarray) -> pd.DataFrame:

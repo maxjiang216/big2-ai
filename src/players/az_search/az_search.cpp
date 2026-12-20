@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
 
 namespace az_search {
 
@@ -617,6 +618,36 @@ void Search::forced_expand_root(Evaluator &ev) {
 void Search::finalize(Evaluator *ev) {
   apply_root_forced_win();          // eval-free forced-WIN proof (both paths)
   if (ev) forced_expand_root(*ev);  // NN-valued extension (play/eval path only)
+}
+
+std::vector<EvalFeatures> Search::forced_requests() {
+  struct Recorder : Evaluator {
+    std::vector<EvalFeatures> seen;
+    NetEval eval(const EvalFeatures &f) override {
+      seen.push_back(f);
+      NetEval e;
+      e.value = -1.0f;  // below every real value, so it never ends the walk early
+      return e;
+    }
+  } rec;
+  const float value = root_->value;
+  const int forced = root_->forced_win_move;
+  apply_root_forced_win();
+  forced_expand_root(rec);
+  root_->value = value;
+  root_->forced_win_move = forced;
+  return std::move(rec.seen);
+}
+
+void Search::finalize_with(const std::vector<EvalFeatures> &asked,
+                           const std::vector<NetEval> &answers) {
+  struct Replay : Evaluator {
+    std::map<std::vector<int>, const NetEval *> by_path;
+    NetEval eval(const EvalFeatures &f) override { return *by_path.at(f.path_tokens); }
+  } rep;
+  for (std::size_t i = 0; i < asked.size(); ++i)
+    rep.by_path[asked[i].path_tokens] = &answers[i];
+  finalize(&rep);
 }
 
 void Search::advance_root(const SearchState &true_next,

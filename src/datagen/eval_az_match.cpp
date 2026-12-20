@@ -28,6 +28,7 @@
 #include "az_search/az_search.h"
 #include "az_search/legacy_nn_eval.h"
 #include "az_search/nn_eval.h"
+#include "az_search/prof.h"
 #include "eval_helpers.h"  // wilson_ci, format_elapsed
 #include "game.h"
 #include "move.h"
@@ -122,11 +123,19 @@ struct ESlot {
   int pending_seat = 0;
   bool result_ready = false;
   NetEval neval;
+  bool ending = false;                  // sims done, waiting for the forced-line evals
+  std::vector<EvalFeatures> forced;     // ... what was asked
+  std::vector<NetEval> forced_res;      // ... and the answers
+  std::vector<EvalFeatures> ask;        // rows for the next flush (net of pending_seat)
   bool done = false;
   int winner = -1;
 };
 
+static az_prof::Counter c_total("TOTAL games loop"), c_advance("cpu: advance slots (all)"),
+    c_final("finalize incl. its evals"), c_defin("cpu: az_definitive_move");
+
 int main(int argc, char **argv) {
+  az_prof::start();
   const std::string model_a = arg(argc, argv, "--model-a", "models/az_seq.pt");
   const std::string model_b = arg(argc, argv, "--model-b", "");
   const std::string legacy_player_b = arg(argc, argv, "--legacy-player-b", "");
@@ -154,11 +163,22 @@ int main(int argc, char **argv) {
   const bool b_is_legacy =
       classic.empty() && !legacy_player_b.empty() && !legacy_opp_b.empty();
   const bool b_is_az = b_is_seq || b_is_legacy;
+  // --batch-small 0: the old way, one GPU call per history refresh and forced-line eval.
+  const bool batch_small =
+      std::atoi(arg(argc, argv, "--batch-small", "1")) && b_is_seq && det_pi.empty();
+  // Search threads. Only seq nets on both sides: the other players share state.
+  const int threads =
+      batch_small ? std::max(1, std::atoi(arg(argc, argv, "--threads", "8"))) : 1;
   if (classic.empty() && !b_is_az) {
     std::fprintf(stderr,
                  "need --classic NAME, --model-b, or --legacy-player-b/--legacy-opp-b\n");
     return 2;
   }
+  // Speed settings (nn_eval.h). --trim 0 --fp16 0 --split 0 is the old behaviour.
+  NNOptions::get().trim = std::atoi(arg(argc, argv, "--trim", "1"));
+  NNOptions::get().fp16 = std::atoi(arg(argc, argv, "--fp16", "0"));
+  NNOptions::get().fuser = std::atoi(arg(argc, argv, "--fuser", "1"));
+  NNOptions::get().split_at = std::atoi(arg(argc, argv, "--split", "0"));
   torch::Device device = torch::kCPU;
   if (device_str == "cuda" || (device_str == "auto" && torch::cuda::is_available()))
     device = torch::kCUDA;
@@ -204,6 +224,7 @@ int main(int argc, char **argv) {
 
   std::vector<char> a_won(total, 0);  // result per game index
   std::vector<ESlot> slots(pool);
+  std::vector<std::vector<int>> played(total);  // moves per game, for --dump
   int next_game = 0;
 
   auto start_game = [&](ESlot &s) -> bool {
@@ -254,11 +275,19 @@ int main(int argc, char **argv) {
   auto advance = [&](ESlot &s, int idx, Flush &fl) -> void {
     for (;;) {
       if (!s.active) {
+        if (threads > 1) return;  // refilled between parallel passes, in slot order
         if (!start_game(s)) return;
         continue;
       }
       if (s.waiting) {
         if (!s.result_ready) return;  // parked until the batch flush
+        if (s.ending) {
+          s.result_ready = false; s.waiting = false;
+          s.tree[s.pending_seat]->finalize_with(s.forced, s.forced_res);
+          commit_move(s, s.tree[s.pending_seat]->best_move(), /*from_cpu=*/false);
+          s.searching = s.ending = false;
+          continue;
+        }
         s.tree[s.pending_seat]->apply_eval(s.neval);
         s.result_ready = false; s.waiting = false; ++s.sims_done;
         continue;
@@ -266,6 +295,7 @@ int main(int argc, char **argv) {
       if (s.game.is_over()) {
         s.winner = s.game.get_winner();
         a_won[s.gidx] = (s.winner == s.seat_a) ? 1 : 0;
+        played[s.gidx] = s.history;
         s.active = false;
         continue;  // start next game (or finish)
       }
@@ -289,7 +319,10 @@ int main(int argc, char **argv) {
         SearchState st = mover_state(s.game, mover);
         // Match the play path's root-skip: definitive (hand-emptying / opp-1
         // tablebase / forced-win) positions are played without search.
-        if (auto d = az_definitive_move(st, /*allow_forced_win=*/true)) {
+        az_prof::Timer t_def(c_defin);
+        auto d = az_definitive_move(st, /*allow_forced_win=*/true);
+        t_def.stop();
+        if (d) {
           commit_move(s, *d, /*from_cpu=*/false);
           continue;
         }
@@ -304,7 +337,9 @@ int main(int argc, char **argv) {
         // extension may eval against it before any batched flush happens
         // (zero-eval decisions on fully reused subtrees). Prefix encodes are
         // one per decision (cheap next to sims evals), so unbatched is fine.
-        if (useA) {
+        if (batch_small) {
+          // refreshed at the flush, together with the other slots'
+        } else if (useA) {
           if (s.prefix_dirty_a) {
             nnA.set_prefixes({idx}, {&s.history});
             s.prefix_dirty_a = false;
@@ -322,16 +357,31 @@ int main(int argc, char **argv) {
         if (!req.needs_eval) { ++s.sims_done; continue; }
         s.pending = std::move(req); s.pending_seat = mover;
         s.waiting = true;
-        if (useA) { fl.aF.push_back(std::move(s.pending.feat)); fl.aS.push_back(idx); }
+        if (batch_small) s.ask.assign(1, std::move(s.pending.feat));
+        else if (useA) { fl.aF.push_back(std::move(s.pending.feat)); fl.aS.push_back(idx); }
         else if (b_is_seq) { fl.bF.push_back(std::move(s.pending.feat)); fl.bS.push_back(idx); }
         else { fl.lF.push_back(std::move(s.pending.feat)); fl.lS.push_back(idx); }
         pushed = true;
         break;
       }
       if (pushed) return;  // parked until the batch flush
+      if (batch_small) {
+        s.forced = s.tree[mover]->forced_requests();
+        if (s.forced.empty()) {
+          s.tree[mover]->finalize_with({}, {});
+          commit_move(s, s.tree[mover]->best_move(), /*from_cpu=*/false);
+          s.searching = false;
+          continue;
+        }
+        s.ask = s.forced;
+        s.pending_seat = mover;
+        s.ending = s.waiting = true;
+        return;
+      }
       // sims complete -> commit the move. finalize(&ev) runs the NN-valued
       // forced-move extension (matches run()); the few forced leaves evaluate
       // synchronously against this slot's prefix (rare, un-batched is fine).
+      az_prof::Timer t_fin(c_final);
       if (useA) {
         if (det_eval) {
           DetSlotEval ev(nnA, idx, *det_eval, det_n, det_rng);
@@ -346,23 +396,55 @@ int main(int argc, char **argv) {
       } else {
         s.tree[mover]->finalize(legB.get());
       }
+      t_fin.stop();
       commit_move(s, s.tree[mover]->best_move(), /*from_cpu=*/false);
       s.searching = false;
     }
   };
 
   auto t0 = std::chrono::steady_clock::now();
+  az_prof::Timer t_total(c_total);
   // Prime slots.
   for (auto &s : slots) start_game(s);
 
   for (;;) {
     Flush fl;
     bool any_active = false;
-    for (int i = 0; i < pool; ++i) {
-      ESlot &s = slots[i];
-      if (s.active || next_game < total) any_active = true;
-      advance(s, i, fl);
+    az_prof::Timer t_adv(c_advance);
+    for (int i = 0; i < pool; ++i)
+      if (slots[i].active || next_game < total) any_active = true;
+    if (threads > 1) {
+      for (;;) {
+#pragma omp parallel for schedule(dynamic, 8) num_threads(threads)
+        for (int i = 0; i < pool; ++i) advance(slots[i], i, fl);
+        bool refilled = false;
+        for (int i = 0; i < pool && next_game < total; ++i)
+          if (!slots[i].active) refilled |= start_game(slots[i]);
+        if (!refilled) break;
+      }
+    } else {
+      for (int i = 0; i < pool; ++i) advance(slots[i], i, fl);
     }
+    if (batch_small) {
+      std::vector<int> rs[2];
+      std::vector<const std::vector<int> *> rh[2];
+      for (int i = 0; i < pool; ++i) {
+        ESlot &s = slots[i];
+        if (s.ask.empty()) continue;
+        const bool a = s.pending_seat == s.seat_a;
+        bool &dirty = a ? s.prefix_dirty_a : s.prefix_dirty_b;
+        if (dirty) { rs[!a].push_back(i); rh[!a].push_back(&s.history); dirty = false; }
+        for (auto &f : s.ask) {
+          (a ? fl.aF : fl.bF).push_back(std::move(f));
+          (a ? fl.aS : fl.bS).push_back(i);
+        }
+        s.ask.clear();
+        s.forced_res.clear();
+      }
+      nnA.set_prefixes(rs[0], rh[0]);
+      nnB->set_prefixes(rs[1], rh[1]);
+    }
+    t_adv.stop();
     if (fl.empty()) {
       if (!any_active) break;       // all games finished
       bool still = false;
@@ -391,14 +473,16 @@ int main(int argc, char **argv) {
         for (size_t i = 0; i < dv.size(); ++i) r[i].value = dv[i];
       }
       for (size_t i = 0; i < fl.aS.size(); ++i) {
-        slots[fl.aS[i]].neval = r[i];
+        if (slots[fl.aS[i]].ending) slots[fl.aS[i]].forced_res.push_back(r[i]);
+        else slots[fl.aS[i]].neval = r[i];
         slots[fl.aS[i]].result_ready = true;
       }
     }
     if (!fl.bF.empty()) {
       auto r = nnB->eval_batch(fl.bS, fl.bF);
       for (size_t i = 0; i < fl.bS.size(); ++i) {
-        slots[fl.bS[i]].neval = r[i];
+        if (slots[fl.bS[i]].ending) slots[fl.bS[i]].forced_res.push_back(r[i]);
+        else slots[fl.bS[i]].neval = r[i];
         slots[fl.bS[i]].result_ready = true;
       }
     }
@@ -412,6 +496,18 @@ int main(int argc, char **argv) {
   }
   auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::steady_clock::now() - t0).count();
+  t_total.stop();
+  az_prof::report();
+  // --dump FILE: one line per game (index, A won, moves), to compare two builds.
+  if (const std::string dump = arg(argc, argv, "--dump", ""); !dump.empty()) {
+    std::FILE *f = std::fopen(dump.c_str(), "w");
+    for (int g = 0; g < total; ++g) {
+      std::fprintf(f, "%d %d", g, (int)a_won[g]);
+      for (int m : played[g]) std::fprintf(f, " %d", m);
+      std::fprintf(f, "\n");
+    }
+    std::fclose(f);
+  }
 
   long a_wins = 0;
   long a_sweep = 0, b_sweep = 0, split = 0;

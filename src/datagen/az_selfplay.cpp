@@ -38,6 +38,7 @@
 #include "az_search/considered_moves.h"
 #include "az_search/features.h"
 #include "az_search/nn_eval.h"
+#include "az_search/prof.h"
 #include "nn_encode.h"  // encode_exact / encode_thermo (same as inference -> no drift)
 
 #include "game.h"
@@ -64,6 +65,7 @@
 #include <deque>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <random>
 #include <string>
 #include <thread>
@@ -277,10 +279,15 @@ struct EvalReq {
   std::vector<int> prefix_snapshot;
 };
 
+static az_prof::Counter c_loop("TOTAL self-play loop"), c_idle("inference thread waiting"),
+    c_wwait("workers waiting (summed)"), c_sel("workers select_leaf (summed)"),
+    c_app("workers apply_eval (summed)"), c_dec("workers setup+complete (summed)"),
+    c_batch("batches, whole"), c_small("batches under 256 rows"), c_write("write parquet");
+
 static void run_search_selfplay(NNEvaluator &nn, int total_games, int slots_n,
                                 int sims, unsigned seed,
                                 const SeriesTable *series, float natural_frac,
-                                bool no_explore,
+                                bool no_explore, int batch_rows,
                                 std::vector<EdgeStat> *stats,  // null = don't collect
                                 std::vector<PlayerSample> &ps,
                                 std::vector<OppSample> &os,
@@ -290,7 +297,7 @@ static void run_search_selfplay(NNEvaluator &nn, int total_games, int slots_n,
   const int hw = std::max(1, (int)std::thread::hardware_concurrency() - 1);
   const int n_workers = std::max(1, std::min(hw, slots_n));
   const int per = (slots_n + n_workers - 1) / n_workers;
-  const int batch_target = std::max(1, std::min(slots_n, 512));
+  const int batch_target = std::max(1, std::min(slots_n, batch_rows ? batch_rows : 512));
 
   std::vector<std::pair<int, int>> ranges;  // disjoint slot ranges per worker
   for (int w = 0; w < n_workers; ++w) {
@@ -458,18 +465,23 @@ static void run_search_selfplay(NNEvaluator &nn, int total_games, int slots_n,
         }
         if (s.waiting) {
           if (!s.result_ready.load(std::memory_order_acquire)) return true;
-          s.tree[s.mover]->apply_eval(s.neval);
+          { az_prof::Timer t(c_app); s.tree[s.mover]->apply_eval(s.neval); }
           s.result_ready.store(false, std::memory_order_relaxed);
           s.waiting = false;
           ++s.sims_done;
           continue;
         }
         if (!s.searching) {
-          if (!setup_decision(s)) { finalize_game(s); continue; }
+          az_prof::Timer t_dec(c_dec);
+          const bool more = setup_decision(s);
+          t_dec.stop();
+          if (!more) { finalize_game(s); continue; }
         }
         bool pushed = false;
         while (s.sims_done < sims) {
+          az_prof::Timer t_sel(c_sel);
           LeafRequest req = s.tree[s.mover]->select_leaf();
+          t_sel.stop();
           if (!req.needs_eval) { ++s.sims_done; continue; }
           s.pending = std::move(req);
           s.waiting = true;
@@ -478,7 +490,7 @@ static void run_search_selfplay(NNEvaluator &nn, int total_games, int slots_n,
           break;
         }
         if (pushed) continue;  // now parked; next iteration returns true
-        complete_decision(s);
+        { az_prof::Timer t(c_dec); complete_decision(s); }
         if (s.game.is_over()) finalize_game(s);
         continue;
       }
@@ -489,6 +501,7 @@ static void run_search_selfplay(NNEvaluator &nn, int total_games, int slots_n,
       for (int i = rb; i < re; ++i)
         if (advance(slots[i], i)) any_waiting = true;
       if (!any_waiting) break;  // all of this worker's slots are done
+      az_prof::Timer t_wait(c_wwait);
       std::unique_lock<std::mutex> lk(rmtx);
       rcv.wait(lk, [&] {
         for (int i = rb; i < re; ++i) {
@@ -508,6 +521,7 @@ static void run_search_selfplay(NNEvaluator &nn, int total_games, int slots_n,
     std::vector<int> rslot; std::vector<std::vector<int>> rhist;
     for (;;) {
       {
+        az_prof::Timer t_idle(c_idle);
         std::unique_lock<std::mutex> lk(mtx);
         cv_infer.wait(lk, [&] {
           if (active_workers.load() == 0) return true;
@@ -515,6 +529,7 @@ static void run_search_selfplay(NNEvaluator &nn, int total_games, int slots_n,
           return (int)queue_.size() >= batch_target ||
                  (long)queue_.size() >= (long)active_slots.load();
         });
+        t_idle.stop();
         if (queue_.empty()) {
           if (active_workers.load() == 0) break;
           continue;
@@ -529,6 +544,9 @@ static void run_search_selfplay(NNEvaluator &nn, int total_games, int slots_n,
         }
         queue_.clear();
       }
+      az_prof::Timer t_batch(c_batch, (long)feats.size());
+      std::optional<az_prof::Timer> t_small;
+      if (feats.size() < 256) t_small.emplace(c_small, (long)feats.size());
       // KV prefixes FIRST (one padded batch), then all leaf evals against them.
       if (!rslot.empty()) {
         std::vector<const std::vector<int> *> hp;
@@ -550,12 +568,14 @@ static void run_search_selfplay(NNEvaluator &nn, int total_games, int slots_n,
     }
   };
 
+  az_prof::Timer t_loop(c_loop);
   std::thread infer(infer_fn);
   std::vector<std::thread> workers;
   for (int w = 0; w < n_threads; ++w)
     workers.emplace_back(worker_fn, w, ranges[w].first, ranges[w].second);
   for (auto &t : workers) t.join();
   infer.join();
+  t_loop.stop();
 
   for (int w = 0; w < n_threads; ++w) {
     ps.insert(ps.end(), wps[w].begin(), wps[w].end());
@@ -576,6 +596,7 @@ static const char *arg(int argc, char **argv, const char *key, const char *def) 
 }
 
 int main(int argc, char **argv) {
+  az_prof::start();
   const std::string player_out = arg(argc, argv, "--player-out", "data/az_player.parquet");
   const std::string opp_out = arg(argc, argv, "--opp-out", "data/az_opp.parquet");
   const std::string games_out = arg(argc, argv, "--games-out", "data/az_games.parquet");
@@ -621,6 +642,13 @@ int main(int argc, char **argv) {
     std::printf("[az_selfplay] CUDA requested but unavailable; falling back to CPU\n");
     device_str = "cpu";
   }
+  // Speed settings (nn_eval.h). --trim 0 --fp16 0 --split 0 is the old behaviour.
+  NNOptions::get().trim = std::atoi(arg(argc, argv, "--trim", "1"));
+  NNOptions::get().fp16 = std::atoi(arg(argc, argv, "--fp16", "0"));
+  NNOptions::get().fuser = std::atoi(arg(argc, argv, "--fuser", "1"));
+  NNOptions::get().split_at = std::atoi(arg(argc, argv, "--split", "0"));
+  // Rows that wake the GPU thread (0 = the old rule, 512 or the slot count if lower).
+  const int batch_target = std::atoi(arg(argc, argv, "--batch-target", "0"));
   torch::Device device(device_str == "cuda" ? torch::kCUDA : torch::kCPU);
 
   std::vector<PlayerSample> ps;
@@ -641,15 +669,18 @@ int main(int argc, char **argv) {
                 games, sims, slots, device_str.c_str(), use_kv_cache ? "on" : "off");
     NNEvaluator nn(model, device, /*max_slots=*/slots, use_kv_cache);
     run_search_selfplay(nn, games, slots, sims, seed, series, natural_frac,
-                        no_explore, stats_out.empty() ? nullptr : &stats, ps, os, gs);
+                        no_explore, batch_target, stats_out.empty() ? nullptr : &stats, ps, os, gs);
   }
 
   std::printf("[az_selfplay] samples: player=%zu opp=%zu games=%zu -> %s, %s, %s\n",
               ps.size(), os.size(), gs.size(), player_out.c_str(), opp_out.c_str(),
               games_out.c_str());
+  az_prof::Timer t_write(c_write);
   write_player_parquet(player_out, ps);
   write_opp_parquet(opp_out, os);
   write_games_parquet(games_out, gs);
   if (!stats_out.empty()) write_stats_parquet(stats_out, stats);
+  t_write.stop();
+  az_prof::report();
   return 0;
 }

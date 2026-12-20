@@ -124,6 +124,13 @@ public:
   // overriding the root move when a forced line beats the searched value. Self-
   // play passes none (win proof only), keeping its visit-based policy targets.
   void finalize(Evaluator *ev = nullptr);
+  // The same with the net's work done in one batch: forced_requests() lists every
+  // position finalize() could ask about (a superset: it cannot stop early on a value
+  // it does not have yet); finalize_with() then runs finalize() on the answers.
+  // An empty list still needs the finalize_with() call.
+  std::vector<EvalFeatures> forced_requests();
+  void finalize_with(const std::vector<EvalFeatures> &asked,
+                     const std::vector<NetEval> &answers);
 
   // Subtree reuse: walk the real-game move suffix (new_history minus our
   // recorded prefix) down the tree; on a full match the played-out child
