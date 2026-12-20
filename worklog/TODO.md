@@ -303,3 +303,13 @@ same factored move output (user, 2026-12-19).
 4. `az_pi` -> `az_ii`, with the `az_seq` design as the student. Retrain `az_pi` after the bomb fix first.
 
 Regenerate the `typed_search` teacher games before 1 and 2 share a start: gen 0 data lacks forced turns.
+
+Search (user, 2026-12-19): retest full depth 2 and wider branching, kept separate from the net
+comparisons so only one thing changes at a time.
+
+- First as a player only, same net on both sides: `scripts/run_search_retest.sh` on `hf_full`.
+- `hf_full` estimates run about 0.15 high after search; picking by estimate may suffer from that.
+- If an arm wins at equal cost, use it to generate self-play games and compare with the usual search.
+
+Step 1 net: `--net nohist` on branch `no-history` (worktree `../big2-ai-nohist`); steps 1 and 2 are
+compared by `scripts/run_history_comparison.sh` there.
