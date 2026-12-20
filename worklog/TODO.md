@@ -142,7 +142,9 @@ proves nothing.
 
 ## Tier 4 — the shipped web game
 
-- [ ] **`web/cardgame.js:162-177` — `checkFullHouse` rejects ace-triple full houses.**
+- [x] ~~**`web/cardgame.js:162-177` — `checkFullHouse` rejects ace-triple full houses.**~~
+  Fixed 2026-12-19, rules moved to `web/rules.js`. Test: `web/test_rules.mjs` (all 467
+  moves, every pair, and near-miss selections against the move table).
   *Reported, strong evidence.* The `sorted[2].number !== 1` guard blocks `AAA+xx`, which
   `RULES.md:60,136` explicitly allows (ids 158-168). A sweep of all 467 non-pass moves
   found these 11 are the **only** engine moves the UI rejects. When the CPU plays one,
