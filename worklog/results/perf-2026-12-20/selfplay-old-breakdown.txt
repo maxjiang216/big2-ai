@@ -1,0 +1,20 @@
+PROF write parquet                   0.53 s  calls         1  rows/call      0.0  us/call  526600.6
+PROF batches under 256 rows          9.99 s  calls      1998  rows/call     49.1  us/call    5002.4
+PROF batches, whole                230.36 s  calls     11335  rows/call    755.7  us/call   20322.9
+PROF workers setup+complete (summed)      3.52 s  calls    127750  rows/call      0.0  us/call      27.5
+PROF workers apply_eval (summed)     82.77 s  calls   8566394  rows/call      0.0  us/call       9.7
+PROF workers select_leaf (summed)     66.08 s  calls  12275000  rows/call      0.0  us/call       5.4
+PROF workers waiting (summed)     4146.26 s  calls    198606  rows/call      0.0  us/call   20876.8
+PROF inference thread waiting        1.60 s  calls     11336  rows/call      0.0  us/call     141.5
+PROF TOTAL self-play loop          233.24 s  calls         1  rows/call      0.0  us/call 233243212.4
+PROF nn leaf batch-of-1 calls        1.60 s  calls       354  rows/call      1.0  us/call    4522.5
+PROF   prefix tokens in batch        0.00 s  calls     11335  rows/call   4998.0  us/call       0.0
+PROF   longest prefix in batch       0.00 s  calls     11335  rows/call     20.3  us/call       0.0
+PROF   path tokens in batch          0.00 s  calls     11335  rows/call   4407.3  us/call       0.0
+PROF   longest path in batch         0.00 s  calls     11335  rows/call     14.7  us/call       0.0
+PROF nn leaf unpack (cpu)            6.89 s  calls     11335  rows/call    755.7  us/call     608.0
+PROF nn leaf download              135.82 s  calls     11335  rows/call    755.7  us/call   11982.6
+PROF nn leaf forward                51.84 s  calls     11335  rows/call    755.7  us/call    4573.8
+PROF nn leaf upload+kv gather        3.18 s  calls     11335  rows/call    755.7  us/call     280.7
+PROF nn leaf features (cpu)          3.82 s  calls     11335  rows/call    755.7  us/call     336.6
+PROF nn prefix encode               23.88 s  calls      9134  rows/call      6.7  us/call    2614.3

@@ -1,0 +1,6 @@
+y1           wall  135.3 s  cpu  248.0 s  rss  2821 MB  A wins 1502 / 3000 = 0.501  (Wilson 95% CI [0.483, 0.519])  [2m 9s]
+yb           wall  454.2 s  cpu  454.6 s  rss  1748 MB  A wins 1502 / 3000 = 0.501  (Wilson 95% CI [0.483, 0.519])  [7m 32s]
+y2           wall  202.9 s  cpu  268.3 s  rss  2829 MB  A wins 1502 / 3000 = 0.501  (Wilson 95% CI [0.483, 0.519])  [3m 20s]
+y3000        wall  377.8 s  cpu  513.6 s  rss  2968 MB  A wins 2991 / 6000 = 0.498  (Wilson 95% CI [0.486, 0.511])  [6m 14s]
+y1.txt games identical 3000/3000  result identical 3000
+y2.txt games identical 3000/3000  result identical 3000

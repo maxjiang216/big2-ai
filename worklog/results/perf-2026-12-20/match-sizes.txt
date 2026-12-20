@@ -1,0 +1,53 @@
+0 bash -c    meta=$1; log=$2; shift 2   echo "pid=$$" >
+0 bash -c runs wait clean-retries; export LD_LIBRARY_PA
+0 uv run python -m scripts.move_ledger data/clean_gen4 
+1 /home/max/projects/big2-ai/.venv/bin/python3 -m scrip
+n512-1       wall  109.6 s  cpu  171.9 s  rss  1839 MB  A wins 1502 / 3000 = 0.501  (Wilson 95% CI [0.483, 0.519])  [1m 48s]
+0 bash -c    meta=$1; log=$2; shift 2   echo "pid=$$" >
+0 bash -c runs wait clean-retries; export LD_LIBRARY_PA
+0 uv run python -m scripts.move_ledger data/clean_gen4 
+1 /home/max/projects/big2-ai/.venv/bin/python3 -m scrip
+n1024-1      wall  102.7 s  cpu  166.3 s  rss  2203 MB  A wins 1502 / 3000 = 0.501  (Wilson 95% CI [0.483, 0.519])  [1m 40s]
+0 bash -c    meta=$1; log=$2; shift 2   echo "pid=$$" >
+0 bash -c runs wait clean-retries; export LD_LIBRARY_PA
+0 uv run python -m scripts.move_ledger data/clean_gen4 
+3 /home/max/projects/big2-ai/.venv/bin/python3 -m scrip
+n2048-1      wall   94.4 s  cpu  155.7 s  rss  2848 MB  A wins 1502 / 3000 = 0.501  (Wilson 95% CI [0.483, 0.519])  [1m 31s]
+0 bash -c    meta=$1; log=$2; shift 2   echo "pid=$$" >
+0 bash -c runs wait clean-retries; export LD_LIBRARY_PA
+0 uv run python -m scripts.move_ledger data/clean_gen4 
+8 /home/max/projects/big2-ai/.venv/bin/python3 -m scrip
+n3000-1      wall   90.9 s  cpu  150.4 s  rss  3462 MB  A wins 1502 / 3000 = 0.501  (Wilson 95% CI [0.483, 0.519])  [1m 27s]
+n3000fp-1    wall  144.9 s  cpu  202.0 s  rss  3731 MB  A wins 1501 / 3000 = 0.500  (Wilson 95% CI [0.482, 0.518])  [2m 21s]
+n3000fps-1   wall  117.2 s  cpu  175.0 s  rss  3733 MB  A wins 1501 / 3000 = 0.500  (Wilson 95% CI [0.482, 0.518])  [1m 53s]
+0 bash -c    meta=$1; log=$2; shift 2   echo "pid=$$" >
+0 bash -c runs wait clean-retries; export LD_LIBRARY_PA
+7 bin/eval_az_match --model-a models/clean_gen4.pt --mo
+n512-2       wall  172.4 s  cpu  233.4 s  rss  1834 MB  A wins 1502 / 3000 = 0.501  (Wilson 95% CI [0.483, 0.519])  [2m 50s]
+0 bash -c    meta=$1; log=$2; shift 2   echo "pid=$$" >
+0 bash -c runs wait clean-retries; export LD_LIBRARY_PA
+0 bin/eval_az_match --model-a models/clean_gen4.pt --mo
+n1024-2      wall  129.5 s  cpu  189.6 s  rss  2184 MB  A wins 1502 / 3000 = 0.501  (Wilson 95% CI [0.483, 0.519])  [2m 7s]
+0 bash -c    meta=$1; log=$2; shift 2   echo "pid=$$" >
+0 bash -c runs wait clean-retries; export LD_LIBRARY_PA
+9 bin/eval_az_match --model-a models/clean_gen4.pt --mo
+n2048-2      wall  121.2 s  cpu  181.5 s  rss  2833 MB  A wins 1502 / 3000 = 0.501  (Wilson 95% CI [0.483, 0.519])  [1m 58s]
+0 bash -c    meta=$1; log=$2; shift 2   echo "pid=$$" >
+0 bash -c runs wait clean-retries; export LD_LIBRARY_PA
+5 bin/eval_az_match --model-a models/clean_gen4.pt --mo
+n3000-2      wall  107.9 s  cpu  165.7 s  rss  3438 MB  A wins 1502 / 3000 = 0.501  (Wilson 95% CI [0.483, 0.519])  [1m 43s]
+n3000fp-2    wall   99.8 s  cpu  159.5 s  rss  3705 MB  A wins 1501 / 3000 = 0.500  (Wilson 95% CI [0.482, 0.518])  [1m 35s]
+n3000fps-2   wall  131.0 s  cpu  192.7 s  rss  3700 MB  A wins 1501 / 3000 = 0.500  (Wilson 95% CI [0.482, 0.518])  [2m 6s]
+base1500     wall  392.0 s  cpu  392.2 s  rss  1748 MB  A wins 1502 / 3000 = 0.501  (Wilson 95% CI [0.483, 0.519])  [6m 30s]
+n1024-1.txt games identical 3000/3000  result identical 3000
+n1024-2.txt games identical 3000/3000  result identical 3000
+n2048-1.txt games identical 3000/3000  result identical 3000
+n2048-2.txt games identical 3000/3000  result identical 3000
+n3000-1.txt games identical 3000/3000  result identical 3000
+n3000-2.txt games identical 3000/3000  result identical 3000
+n3000fp-1.txt games identical 2944/3000  result identical 2993
+n3000fp-2.txt games identical 2944/3000  result identical 2993
+n3000fps-1.txt games identical 2944/3000  result identical 2993
+n3000fps-2.txt games identical 2944/3000  result identical 2993
+n512-1.txt games identical 3000/3000  result identical 3000
+n512-2.txt games identical 3000/3000  result identical 3000
