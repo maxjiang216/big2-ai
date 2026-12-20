@@ -657,6 +657,85 @@ void test_opp1_series_pin() {
   assert(!m2);
 }
 
+// Answers opponent nodes with fixed logits and per-move values.
+struct OppEval : Evaluator {
+  NetEval e;
+  NetEval eval(const EvalFeatures &) override { return e; }
+};
+
+// The opponent holds 5 cards and can bomb 3333 bare (we then go out with AAA) or with a
+// kicker (they go out). The two must not share one representative.
+void test_terminal_bomb_is_its_own_edge() {
+  auto discard = counts({{1, 2}, {2, 2}, {3, 2}, {4, 2}, {5, 2}, {6, 2}, {7, 2},
+                         {8, 2}, {9, 4}, {10, 4}});
+  SearchState root{counts({{11, 3}}), 5, discard, kDOUBLE_START + 10, kOpp};
+  const int bare = encodeMove(Move(Move::Combination::kBomb, 3));
+  for (bool training : {false, true})
+    for (unsigned seed = 0; seed < 8; ++seed) {
+      OppEval ev;
+      ev.e.behavior.fill(-100.0f);
+      ev.e.behavior[bare] = std::log(0.4f);
+      for (int k = 1; k <= 3; ++k) ev.e.behavior[bare + k] = std::log(0.2f);
+      for (int k = 0; k <= 3; ++k) {
+        assert(Move(bare + k).combination == Move::Combination::kBomb);
+        assert(MOVE_TO_CARDS[bare + k][0] == 4);
+        assert(MOVE_TO_CARDS[bare + k][13] == (k ? 5 : 4));
+      }
+      Search s(root, {}, {1.5f, 200, seed, training});
+      s.run(ev);
+      assert(std::abs(s.root_value() - 0.4f) < 1e-4);
+    }
+}
+
+// We hold a 3 under our own ace; the opponent has one card. A 2 beats us at once, a pass lets
+// us go out. The net's value for the 2 is wrong on purpose and must never be used.
+void test_opp_winning_reply_is_a_loss_before_any_visit() {
+  SearchState root{counts({{0, 1}}), 1,
+                   counts({{1, 3}, {2, 3}, {3, 3}, {4, 3}, {5, 3}, {6, 3}, {7, 3},
+                           {8, 3}, {9, 3}, {10, 2}, {11, 1}}),
+                   kSINGLE_START + 11, kOpp};
+  OppEval ev;
+  ev.e.behavior.fill(-100.0f);
+  ev.e.behavior[kPASS] = std::log(0.75f);
+  ev.e.behavior[kSINGLE_START + 12] = std::log(0.25f);
+  ev.e.qa.fill(0.8f);
+  ev.e.qa[kPASS] = 1.0f;
+  for (int sims : {1, 2, 200}) {
+    Search s(root, {}, {1.5f, sims, 0, true});
+    s.run(ev);
+    assert(std::abs(s.root_value() - 0.75f) < 1e-4);
+  }
+}
+
+// Several long straights share one output. Together they get that output's probability once,
+// however many of them the unseen cards allow.
+void test_shared_slot_counts_once() {
+  SearchState root{counts({{8, 4}, {9, 4}, {10, 4}, {11, 3}, {12, 1}}), 16, {}, kPASS, kOpp};
+  OppEval ev;
+  ev.e.behavior.fill(-100.0f);
+  ev.e.behavior[kSINGLE_START] = ev.e.behavior[kTS5Slot] = 0.0f;
+  Search s(root, {}, {1.5f, 1, 0, true});
+  s.run(ev);
+  float single = 0, straights = 0;
+  for (const auto &e : s.root_node()->edges) {
+    if (az_opp_head_index(e.move_id) == kTS5Slot) straights += e.prior;
+    if (MOVE_TO_CARDS[e.move_id][13] == 1) single += e.prior;
+  }
+  assert(std::abs(single - 0.5f) < 1e-4 && std::abs(straights - 0.5f) < 1e-4);
+}
+
+// An unbeatable move is known to be one before the search has visited it.
+void test_forces_pass() {
+  SearchState st{counts({{0, 2}, {12, 1}}), 3, {}, kPASS, kUs};
+  for (int r = 0; r < 12; ++r) st.discard[r] = r < 11 ? 3 : 2;  // no opponent bomb left
+  st.discard[0] = 1;
+  assert(forces_pass(st, kSINGLE_START + 12));
+  assert(!forces_pass(st, kSINGLE_START));
+  SearchState reply = st;
+  reply.last_move = kSINGLE_START;
+  assert(!forces_pass(reply, kPASS));
+}
+
 }  // namespace
 
 void run_az_search_tests() {
@@ -682,4 +761,8 @@ void run_az_search_tests() {
   test_advance_root_gc();
   test_series_values();
   test_opp1_series_pin();
+  test_terminal_bomb_is_its_own_edge();
+  test_opp_winning_reply_is_a_loss_before_any_visit();
+  test_shared_slot_counts_once();
+  test_forces_pass();
 }

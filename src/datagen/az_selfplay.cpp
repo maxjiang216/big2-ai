@@ -334,22 +334,12 @@ static void run_search_selfplay(NNEvaluator &nn, int total_games, int slots_n,
       s.turn = 0;
       s.rng.seed((unsigned)(seed ^ (0x9E3779B9u * (unsigned)(gid + 1))));
       s.game.shuffle_deal(s.rng);
-      // Sample the series start state. Leader (a points) is seat 0 for any
-      // state != (0,0); at (0,0) the 3-of-spades rule picks the opener.
+      // Sample the series start state. At (0,0) the deal picked the opener (3 of spades);
+      // at any other state the leader (a points) is seat 0.
       auto [a, b] = sampler.sample(s.rng);
-      if (a == 0 && b == 0) {
-        int fp = sampler.active
-                     ? sample_first_player_3s(s.game.player_hand(0),
-                                              s.game.player_hand(1), s.rng)
-                     : 0;
-        s.game.set_first_player(fp);
-        s.pts[0] = 0;
-        s.pts[1] = 0;
-      } else {
-        s.game.set_first_player(0);  // seat 0 leads at a non-initial state
-        s.pts[0] = a;
-        s.pts[1] = b;
-      }
+      if (a != 0 || b != 0) s.game.set_first_player(0);
+      s.pts[0] = a;
+      s.pts[1] = b;
       s.history.clear();
       s.first_player = s.game.current_player();
       s.prefix_dirty = true;
@@ -414,7 +404,9 @@ static void run_search_selfplay(NNEvaluator &nn, int total_games, int slots_n,
                               root->st.last_move == kPASS, root->nn_value, root->value,
                               e.move_id, e.prior, seen ? (int)e.child->N : 0,
                               seen ? e.child->value : std::nanf(""),
-                              e.fused_pass, e.move_id == m});
+                              e.child ? e.fused_pass
+                                      : az_search::forces_pass(root->st, e.move_id),
+                              e.move_id == m});
         }
       }
       record_decision(s.game, s.mover, m, *dist, s.game_id, s.turn++,

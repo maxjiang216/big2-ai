@@ -195,6 +195,8 @@ private:
 SearchState az_transition(const SearchState &s, int move_id);
 void normalize_forced_pass(SearchState &s);
 int hand_size(const std::array<int, 13> &h);
+// Our move `move_id` leaves the opponent no legal reply but a pass.
+bool forces_pass(const SearchState &s, int move_id);
 
 // Tablebase / forced-win oracle from the root player's POV. Returns a move when
 // the position is provably handled without search: a hand-emptying move, the

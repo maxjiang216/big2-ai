@@ -21,24 +21,35 @@ Game::Game(std::array<int, 13> hand0, std::array<int, 13> hand1,
 }
 
 void Game::shuffle_deal(std::mt19937 &rng) {
-  std::vector<int> deck;
+  struct Card { int rank, suit; };  // suit 0 = spades; suits only decide who opens
+  std::vector<Card> deck;
   for (int r = 0; r < 13; ++r) {
     int copies = (r == 11 ? 3 : (r == 12 ? 1 : 4));
     for (int i = 0; i < copies; ++i)
-      deck.push_back(r);
+      deck.push_back({r, i});
   }
   std::shuffle(deck.begin(), deck.end(), rng);
 
   std::array<int, 13> counts0{}, counts1{};
-  for (int i = 0; i < 16; ++i) counts0[deck[i]]++;
-  for (int i = 16; i < 32; ++i) counts1[deck[i]]++;
+  for (int i = 0; i < 16; ++i) counts0[deck[i].rank]++;
+  for (int i = 16; i < 32; ++i) counts1[deck[i].rank]++;
   hand_bits_[0] = hand_bits_from_counts(counts0);
   hand_bits_[1] = hand_bits_from_counts(counts1);
 
   discard_pile_.fill(0);
   hand_size_[0] = 16;
   hand_size_[1] = 16;
-  current_player_ = 0;
+  // The lowest dealt spade opens, or the lowest heart if every spade is unused. Ranks 3 to K
+  // are enough: their 22 spades and hearts cannot all be among the 16 unused cards.
+  int lowest = 2 * 13;
+  for (int i = 0; i < 32; ++i) {
+    if (deck[i].rank > 10) continue;
+    const int order = deck[i].suit * 13 + deck[i].rank;
+    if (order < lowest) {
+      lowest = order;
+      current_player_ = i < 16 ? 0 : 1;
+    }
+  }
   last_move_ = Move(Move::Combination::kPass);  // nothing on the table yet
 }
 

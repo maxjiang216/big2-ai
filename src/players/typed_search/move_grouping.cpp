@@ -19,6 +19,7 @@ struct OppMoveInfo {
   int combo;       // (int)Move::Combination, or -1 for PASS
   int rank;
   int orig_idx;    // index back into opp_moves / opp_probs
+  bool ends_game;  // spends the opponent's last card
 };
 
 // Compute the sorted ascending list of ranks at which our hand has a same-
@@ -64,7 +65,7 @@ thread_local GroupingScratch g_grouping_scratch;
 void group_opp_moves_into(const std::array<int, 13> &our_hand,
                            const std::vector<int> &opp_moves,
                            const std::vector<float> &opp_probs,
-                           std::vector<MoveGroup> &out) {
+                           std::vector<MoveGroup> &out, int opp_size) {
   // Preserve inner-vector capacity in recycled MoveGroup slots; clear sizes.
   for (auto &g : out) {
     g.moves.clear();
@@ -90,19 +91,21 @@ void group_opp_moves_into(const std::array<int, 13> &our_hand,
     for (std::size_t i = 0; i < opp_moves.size(); ++i) {
       int mid = opp_moves[i];
       if (mid == kPASS) {
-        infos.push_back({-1, -1, static_cast<int>(i)});
+        infos.push_back({-1, -1, static_cast<int>(i), false});
       } else {
         const Move &m = all[mid];
         infos.push_back({static_cast<int>(m.combination), m.rank,
-                          static_cast<int>(i)});
+                          static_cast<int>(i),
+                          opp_size > 0 && MOVE_TO_CARDS[mid][13] == opp_size});
       }
     }
 
-    // Step 2: sort by (combo, rank). Stable not required.
+    // Step 2: sort by (combo, rank, ends_game). Stable not required.
     std::sort(infos.begin(), infos.end(),
               [](const OppMoveInfo &a, const OppMoveInfo &b) {
                 if (a.combo != b.combo) return a.combo < b.combo;
-                return a.rank < b.rank;
+                if (a.rank != b.rank) return a.rank < b.rank;
+                return a.ends_game < b.ends_game;
               });
 
     // Step 3: walk consecutive runs and emit groups.
@@ -130,12 +133,14 @@ void group_opp_moves_into(const std::array<int, 13> &our_hand,
 
       Move::Combination c = static_cast<Move::Combination>(combo);
       if (is_collapse_combo(c)) {
-        // Each rank-bucket is its own group (collapse over auxiliary).
+        // Each rank-bucket is its own group (collapse over auxiliary), with game-ending
+        // bombs apart from those we can still answer.
         std::size_t j = i;
         while (j < combo_end) {
           int r = infos[j].rank;
+          const bool ends = infos[j].ends_game;
           MoveGroup &g = get_slot();
-          while (j < combo_end && infos[j].rank == r) {
+          while (j < combo_end && infos[j].rank == r && infos[j].ends_game == ends) {
             int idx = infos[j].orig_idx;
             g.moves.push_back(opp_moves[idx]);
             g.probs.push_back(opp_probs[idx]);
@@ -180,9 +185,10 @@ void group_opp_moves_into(const std::array<int, 13> &our_hand,
 
 std::vector<MoveGroup> group_opp_moves(const std::array<int, 13> &our_hand,
                                         const std::vector<int> &opp_moves,
-                                        const std::vector<float> &opp_probs) {
+                                        const std::vector<float> &opp_probs,
+                                        int opp_size) {
   std::vector<MoveGroup> out;
-  group_opp_moves_into(our_hand, opp_moves, opp_probs, out);
+  group_opp_moves_into(our_hand, opp_moves, opp_probs, out, opp_size);
   return out;
 }
 

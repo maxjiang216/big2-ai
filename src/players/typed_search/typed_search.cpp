@@ -518,7 +518,7 @@ float TypedSearch::visit_opp(const std::array<int, 13> &our_hand_after,
                   opp_probs);
 
   // Group by response equivalence (writes into scratch.groups).
-  group_opp_moves_into(our_hand_after, opp_legal, opp_probs, groups);
+  group_opp_moves_into(our_hand_after, opp_legal, opp_probs, groups, opp_count);
 
   // For each group: sample a representative and recurse.
   float ev = 0.0f;
