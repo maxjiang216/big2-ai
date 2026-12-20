@@ -89,6 +89,18 @@ static void test_apply_move_overloads_agree() {
   assert(g1.current_player() == g2.current_player());
 }
 
+// A new deal on a used Game starts with nothing on the table.
+static void test_deal_clears_last_move() {
+  std::mt19937 rng(5);
+  Game g;
+  g.shuffle_deal(rng);
+  for (int m : g.get_legal_moves())
+    if (m != kPASS) { g.apply_move(m); break; }
+  assert(encodeMove(g.last_move()) != kPASS);
+  g.shuffle_deal(rng);
+  assert(encodeMove(g.last_move()) == kPASS);
+}
+
 // Pass is legal when there is an active trick (last_move != pass).
 static void test_pass_legality() {
   std::mt19937 rng(3);
@@ -125,5 +137,6 @@ void run_game_tests() {
   test_player_alternates();
   test_legal_moves_are_affordable();
   test_apply_move_overloads_agree();
+  test_deal_clears_last_move();
   test_pass_legality();
 }
