@@ -1,5 +1,10 @@
 # Big 2 climb correctness audit
 
+> **Note added after the audit (2026-12-20).** Finding 1 is not a bug. In a series the last winner
+> opens, so the opener is close to random, and single games model that on purpose: a fixed seat with
+> random hands is the same as a random opener. Only a series' first game needs the 3 of spades rule,
+> and the user expects its inferential value to be very low. Findings 2 to 7 are fixed.
+
 Audited `no-history` at `2fa0285`, including the active paths changed in `64bc849`. Measurements refer to the 5,000 games in `data/smoke_climb_gen7_*.parquet` unless stated otherwise. I used the saved champion for inference. I ran no training or climb.
 
 **The clearest rules error is who opens.** Two search errors also change the value of a reply that empties the opponent's hand. The large average search bias mainly follows from maximizing at every player node while sampling in actual play. The excess pass prediction is real model miscalibration. Independent replay found no new corruption of the game outcomes or joins.

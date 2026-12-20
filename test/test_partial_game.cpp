@@ -15,9 +15,9 @@ static void test_construction_from_game() {
   PartialGame p0(g, 0);
   PartialGame p1(g, 1);
 
-  // turn: 0 = my turn.
-  assert(p0.turn() == (g.current_player() == 0 ? 0 : 1));
-  assert(p1.turn() == (g.current_player() == 1 ? 0 : 1));
+  // turn: 0 = my turn. current_player is 0 so p0 is "my turn", p1 is "opponent's turn".
+  assert(p0.turn() == 0);
+  assert(p1.turn() == 1);
 
   // Hands match.
   auto h0 = g.player_hand(0);
@@ -37,7 +37,7 @@ static void test_partial_legal_subset_of_game_legal() {
   Game g;
   g.shuffle_deal(rng);
 
-  PartialGame p0(g, g.current_player());
+  PartialGame p0(g, 0); // it's player 0's turn
 
   auto game_legal = g.get_legal_moves();
   auto part_legal = p0.get_legal_moves();
@@ -59,7 +59,7 @@ static void test_apply_move_flips_turn() {
   std::mt19937 rng(5);
   Game g;
   g.shuffle_deal(rng);
-  PartialGame p0(g, g.current_player());
+  PartialGame p0(g, 0);
   assert(p0.turn() == 0);
 
   auto legal = p0.get_legal_moves();

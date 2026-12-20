@@ -17,12 +17,12 @@ public:
   Game(std::array<int, 13> hand0, std::array<int, 13> hand1,
        std::array<int, 13> discard, Move last_move, int current_player);
 
-  // Deals 16 cards each and gives the lead to the holder of the lowest spade.
   void shuffle_deal(std::mt19937 &rng);
 
   int current_player() const;
 
-  // Override which seat leads (later games of a series: the previous winner).
+  // Override which seat leads (used to apply the series opening rule; default
+  // after shuffle_deal is seat 0).
   void set_first_player(int player);
 
   bool is_over() const;
