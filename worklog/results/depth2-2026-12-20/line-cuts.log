@@ -1,0 +1,31 @@
+== breadth 200
+PROF TOTAL self-play loop           29.08 s  calls         1  rows/call      0.0  us/call 29076130.5
+PROF nn block features (cpu)         1.75 s  calls      1352  rows/call   2863.5  us/call    1295.9
+PROF nn leaf forward                 4.18 s  calls      1862  rows/call     36.2  us/call    2245.7
+PROF nn leaf features (cpu)          0.06 s  calls      1862  rows/call     36.2  us/call      31.0
+== line 0.1, our moves 0.02, gap 0.1
+PROF TOTAL self-play loop           60.15 s  calls         1  rows/call      0.0  us/call 60149833.4
+PROF nn block features (cpu)         3.31 s  calls       592  rows/call   9701.4  us/call    5594.4
+PROF nn leaf forward                 1.93 s  calls       723  rows/call     34.6  us/call    2662.5
+PROF nn leaf features (cpu)          0.03 s  calls       723  rows/call     34.6  us/call      42.7
+== line 0.05, our moves 0.02, gap 0.1
+== line 0.05, our moves 0.05, gap 0.1
+PROF TOTAL self-play loop           74.54 s  calls         1  rows/call      0.0  us/call 74540904.0
+PROF nn block features (cpu)         4.01 s  calls       636  rows/call   9938.7  us/call    6299.3
+PROF nn leaf forward                 1.78 s  calls       688  rows/call     30.9  us/call    2588.8
+PROF nn leaf features (cpu)          0.03 s  calls       688  rows/call     30.9  us/call      42.2
+== line 0.03, our moves 0.05, gap 0.05
+PROF TOTAL self-play loop           68.44 s  calls         1  rows/call      0.0  us/call 68438489.7
+PROF nn block features (cpu)         3.41 s  calls       582  rows/call   9538.4  us/call    5854.7
+PROF nn leaf forward                 1.68 s  calls       656  rows/call     30.3  us/call    2562.7
+PROF nn leaf features (cpu)          0.03 s  calls       656  rows/call     30.3  us/call      41.9
+== looks at 0.1
+eval_az_match (batched): A=az:models/climb_seq_champ_group.pt  vs  B=az:models/climb_seq_champ_group.pt  (1024 deals x2, sims=3000, slots=2048, cuda)
+looks A: 223.5 per decision (first phase 55.4), over budget 0.0%, most 3000
+looks B: 203.6 per decision (first phase 51.4), over budget 47.0%, most 883
+A wins 979 / 2048 = 0.478  (Wilson 95% CI [0.456, 0.500])  [52.0 s]
+  overall: B significantly stronger (CI below 50%).
+sweeps: A=53  B=98  split=873  (matches=1024)
+  A sweep share 53/151 = 0.351  (Wilson 95% CI [0.279, 0.430])
+  B sweeps significantly more than A (95%).
+== looks at 0.05

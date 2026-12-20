@@ -1,0 +1,7 @@
+games at once 2048, trigger 0, threads 0: | batches 2931 rows 2694.5 54.84 s | peak RAM 4880 MB, GPU 1333 MB, exit 0
+games at once 2048, trigger 512, threads 8: | batches 2936 rows 2689.5 55.21 s | peak RAM 4851 MB, GPU 1367 MB, exit 0
+games at once 1024, trigger 256, threads 8: | batches 4960 rows 1592.4 65.70 s | peak RAM 3263 MB, GPU 890 MB, exit 0
+games at once 512, trigger 128, threads 8: | batches 9074 rows 870.3 70.33 s | peak RAM 2460 MB, GPU 735 MB, exit 0
+games at once 512, trigger 256, threads 8: | batches 8824 rows 895.0 72.86 s | peak RAM 2393 MB, GPU 791 MB, exit 0
+games at once 256, trigger 64, threads 8: | batches 17178 rows 459.7 102.56 s | peak RAM 1933 MB, GPU 840 MB, exit 0
+games at once 512, trigger 128, threads 5: | batches 9054 rows 872.3 73.51 s | peak RAM 2424 MB, GPU 705 MB, exit 0

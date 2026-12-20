@@ -493,6 +493,7 @@ static void run_search_selfplay(NNEvaluator &nn, int total_games, int slots_n,
           s.result_ready.store(false, std::memory_order_relaxed);
           s.waiting = false;
           s.sims_done += (int)s.neval.size();
+          std::vector<NetEval>().swap(s.neval);  // 4 KB each: do not keep the largest group
           continue;
         }
         if (!s.searching) {

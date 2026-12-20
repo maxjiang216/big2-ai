@@ -1,0 +1,9 @@
+✓ bin/az_selfplay
+✓ bin/eval_az_match
+== reply lists only below the root
+games at once 2048, trigger 512, threads 8: | batches 2906 rows 2737.6 53.20 s | peak RAM 3082 MB, GPU 1371 MB, exit 0
+games at once 1024, trigger 256, threads 8: | batches 4944 rows 1609.4 62.65 s | peak RAM 2326 MB, GPU 893 MB, exit 0
+looks A: 203.4 per decision (first phase 52.5), over budget 47.7%, most 753
+looks B: 202.0 per decision (first phase 52.0), over budget 2.7%, most 753
+A wins 1491 / 3000 = 0.497  (Wilson 95% CI [0.479, 0.515])  [1m 2s]
+sweeps: A=97  B=106  split=1297  (matches=1500)
