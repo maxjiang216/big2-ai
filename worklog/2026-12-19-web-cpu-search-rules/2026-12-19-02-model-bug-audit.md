@@ -65,3 +65,8 @@ Control vs champion was not played: run `labels-only`, queued after `clean-retri
 Run `clean-retries`: `scripts/run_clean_retries.sh`, starts when `hidden-forced` finishes. Generations
 2-4, auxiliary heads on/off, memory on/off (loss only), `az_ii` self-play fine-tune. Look for
 PROMOTED lines and each generation against `models/az_seq.pt`. Series nets not included.
+
+Equally safe plays (`scripts/wasted_strength.py data/hf 3000`, gen0 at 200 sims): where the favourite
+had a weaker same-shape alternative beaten by exactly the same cards, the stronger one was the
+favourite 18.0% of the time (chance 51%): full house 41%, triple 40%, pair 32%, single 9%. 1,753
+cases in 3,000 games. Idea from a user verdict in the review queue. Baseline for later generations.
