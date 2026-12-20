@@ -172,6 +172,7 @@ int main(int argc, char **argv) {
   const float line_cut_a = num("--line-cut-a", 0.0f), line_cut_b = num("--line-cut-b", 0.0f);
   const float move_cut_a = num("--move-cut-a", SearchConfig{}.move_cut);
   const float move_cut_b = num("--move-cut-b", SearchConfig{}.move_cut);
+  const float tie_a = num("--tie-margin-a", 0.0f), tie_b = num("--tie-margin-b", 0.0f);
   const float gap_a = num("--gap-a", SearchConfig{}.contender_gap);
   const float gap_b = num("--gap-b", SearchConfig{}.contender_gap);
   const int block_min = std::atoi(arg(argc, argv, "--block-min", "1"));
@@ -371,6 +372,7 @@ int main(int argc, char **argv) {
                 sc.move_cut = useA ? move_cut_a : move_cut_b;
                 sc.contender_gap = useA ? gap_a : gap_b;
                 sc.skip_moves = useA ? skip_moves_a : skip_moves_b;
+                sc.tie_margin = useA ? tie_a : tie_b;
                 return sc;
               }());
         else

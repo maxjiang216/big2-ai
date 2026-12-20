@@ -1118,6 +1118,11 @@ int Search::best_move() const {
       if (finished(e) && (!top || e.child->value > top->child->value ||
                           (e.child->value == top->child->value && e.prior > top->prior)))
         top = &e;
+    if (top && cfg_.tie_margin > 0.0f) {
+      const float floor = top->child->value - cfg_.tie_margin;
+      for (const auto &e : root_->edges)
+        if (finished(e) && e.child->value >= floor && e.prior > top->prior) top = &e;
+    }
     if (top) return top->move_id;
   }
   int best = -1;

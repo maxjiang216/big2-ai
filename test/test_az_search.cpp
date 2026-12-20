@@ -915,6 +915,41 @@ SearchState random_position(std::mt19937 &rng) {
   return s;
 }
 
+// tie_margin: among finished root moves within the margin of the best, the likeliest.
+void test_tie_margin() {
+  std::mt19937 rng(11);
+  int checked = 0, changed = 0;
+  for (int i = 0; i < 100; ++i) {
+    const SearchState root = random_position(rng);
+    if (compute_legal_moves(root.our_hand, Move(root.last_move)).size() < 2 ||
+        az_definitive_move(root, true)) continue;
+    for (float margin : {0.0f, 0.05f}) {
+      HashEval ev;
+      SearchConfig cfg{1.5f, 200, 0, false};
+      cfg.depth2 = cfg.blocks = cfg.broad = true;
+      cfg.tie_margin = margin;
+      Search s(root, {}, cfg);
+      s.run(ev);
+      if (s.root_node()->forced_win_move != -1) break;
+      float best = -1.0f;
+      for (const Edge &e : s.root_node()->edges)
+        if (s.is_finished(e)) best = std::max(best, e.child->value);
+      const Edge *want = nullptr;
+      for (const Edge &e : s.root_node()->edges)
+        if (s.is_finished(e) && e.child->value >= best - margin &&
+            (!want || (margin > 0.0f ? e.prior > want->prior
+                                     : e.child->value > want->child->value ||
+                                       (e.child->value == want->child->value && e.prior > want->prior))))
+          want = &e;
+      if (!want) break;
+      assert(s.best_move() == want->move_id);
+      ++checked;
+      if (margin > 0.0f && want->child->value < best) ++changed;
+    }
+  }
+  assert(checked > 50 && changed > 0);
+}
+
 // The first phase must find the move that checking every reply finds, for less work.
 void test_depth2_matches_brute_force(bool blocks) {
   std::mt19937 rng(5);
@@ -1145,6 +1180,7 @@ void test_line_cut() {
 }  // namespace
 
 void run_az_search_tests() {
+  test_tie_margin();
   for (bool blocks : {false, true}) {
     test_depth2_matches_brute_force(blocks);
     test_depth2_budget_and_reuse(blocks);

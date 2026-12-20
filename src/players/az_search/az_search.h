@@ -117,6 +117,10 @@ struct SearchConfig {
   float line_cut = 0.0f;
   float move_cut = 0.02f;
   float contender_gap = 0.10f;
+  // depth2 move choice: finished root moves within this much of the best value count
+  // as tied, and the net's prior breaks the tie (guards against a tiny-prior move
+  // winning on noise). 0: off. Changes only best_move(), not root_visits().
+  float tie_margin = 0.0f;
   int reply_group = 8;  // broad: most replies asked for together below the first phase
   // Proven wins (prove_forced_win) at every node of ours: how many moves the
   // opponent could answer a proven line may contain. 0: only unbeatable moves.
@@ -242,6 +246,7 @@ public:
   int looks() const { return looks_; }
   int phase1_looks() const { return phase1_looks_; }
   const Node *root_node() const { return root_; }
+  bool is_finished(const Edge &e) const { return finished(e); }
   const std::vector<int> &history() const { return history_; }
 
 private:
