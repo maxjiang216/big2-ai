@@ -278,7 +278,9 @@ export function createReplay({ Big2, makeCardEl, saveVerdict = null }) {
   }
 
   function candidateTable(info, ply) {
-    const rows = info.candidates;
+    // Best chance to win this hand first; moves never examined last (then by visits).
+    const win = (c) => c.value === null ? -1 : (c.handValue ?? c.value);
+    const rows = info.candidates.slice().sort((a, b) => win(b) - win(a) || b.visits - a.visits);
     let visible = showAll ? rows : rows.slice(0, ROWS);
     // The move really made is always worth seeing, however little it was examined.
     for (const id of [ply.moveId, info.moveId]) {
