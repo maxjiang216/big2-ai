@@ -1,0 +1,22 @@
+PROF workers waiting (summed)     1601.58 s  calls    162679  rows/call      0.0  us/call    9845.0
+PROF inference thread waiting        2.32 s  calls      9396  rows/call      0.0  us/call     246.5
+PROF TOTAL self-play loop           96.68 s  calls         1  rows/call      0.0  us/call 96680131.8
+PROF nn leaf forward                23.44 s  calls      9395  rows/call    641.5  us/call    2495.2
+fp16=0 round 1: 98.32 s wall, 254.00 s cpu
+PROF workers waiting (summed)     1273.41 s  calls    161019  rows/call      0.0  us/call    7908.5
+PROF inference thread waiting        2.31 s  calls      9115  rows/call      0.0  us/call     253.2
+PROF TOTAL self-play loop           80.19 s  calls         1  rows/call      0.0  us/call 80192670.0
+PROF nn leaf forward                35.92 s  calls      9114  rows/call    660.4  us/call    3941.3
+fp16=1 round 1: 81.71 s wall, 243.66 s cpu
+PROF workers waiting (summed)     1647.36 s  calls    161453  rows/call      0.0  us/call   10203.3
+PROF inference thread waiting        2.32 s  calls      9376  rows/call      0.0  us/call     247.1
+PROF TOTAL self-play loop           98.66 s  calls         1  rows/call      0.0  us/call 98658199.7
+PROF nn leaf forward                23.06 s  calls      9375  rows/call    642.9  us/call    2459.3
+fp16=0 round 2: 100.09 s wall, 257.41 s cpu
+PROF workers waiting (summed)     1371.20 s  calls    160932  rows/call      0.0  us/call    8520.4
+PROF inference thread waiting        2.40 s  calls      9193  rows/call      0.0  us/call     260.9
+PROF TOTAL self-play loop           85.76 s  calls         1  rows/call      0.0  us/call 85757017.1
+PROF nn leaf forward                36.18 s  calls      9192  rows/call    654.9  us/call    3935.9
+fp16=1 round 2: 87.30 s wall, 246.08 s cpu
+opening moves: value difference mean 0.00043 max 0.1990; same top move 0.9814 of 3070
+games identical 0.5394
