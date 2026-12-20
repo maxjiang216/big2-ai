@@ -292,7 +292,8 @@ Docs:
 
 ### Clean rerun plan (user's priority order, 2026-12-19)
 
-Same start, games, generations and search for each; compare head to head on new deals.
+Same start, games, generations and search for each; compare head to head on new deals. All keep the
+same factored move output (user, 2026-12-19).
 
 1. `az_search`: no game history, but it must see the play on the table. Not the `--no-memory` flag:
    the table play only reaches `az_seq` through the history, so that flag hides it too. June's
