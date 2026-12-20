@@ -915,6 +915,33 @@ SearchState random_position(std::mt19937 &rng) {
   return s;
 }
 
+// root_visits(tau): a sharper tau keeps the order and gives the top move more.
+void test_root_visits_tau() {
+  std::mt19937 rng(13);
+  int checked = 0;
+  for (int i = 0; i < 60; ++i) {
+    const SearchState root = random_position(rng);
+    if (compute_legal_moves(root.our_hand, Move(root.last_move)).size() < 2 ||
+        az_definitive_move(root, true)) continue;
+    HashEval ev;
+    SearchConfig cfg{1.5f, 200, 0, false};
+    cfg.depth2 = cfg.blocks = cfg.broad = true;
+    Search s(root, {}, cfg);
+    s.run(ev);
+    const auto wide = s.root_visits(), same = s.root_visits(cfg.tau), sharp = s.root_visits(0.015f);
+    assert(wide == same);
+    if (wide.size() < 2) continue;
+    auto top_share = [](const std::vector<std::pair<int, long>> &v) {
+      long sum = 0, top = 0;
+      for (auto &[m, c] : v) { sum += c; top = std::max(top, c); }
+      return (double)top / (double)sum;
+    };
+    assert(top_share(sharp) >= top_share(wide) - 1e-9);
+    ++checked;
+  }
+  assert(checked > 20);
+}
+
 // tie_margin: among finished root moves within the margin of the best, the likeliest.
 void test_tie_margin() {
   std::mt19937 rng(11);
@@ -1181,6 +1208,7 @@ void test_line_cut() {
 
 void run_az_search_tests() {
   test_tie_margin();
+  test_root_visits_tau();
   for (bool blocks : {false, true}) {
     test_depth2_matches_brute_force(blocks);
     test_depth2_budget_and_reuse(blocks);

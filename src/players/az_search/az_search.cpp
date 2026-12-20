@@ -1137,8 +1137,9 @@ int Search::best_move() const {
   return best;
 }
 
-std::vector<std::pair<int, long>> Search::root_visits() const {
+std::vector<std::pair<int, long>> Search::root_visits(float tau) const {
   std::vector<std::pair<int, long>> out;
+  if (tau <= 0.0f) tau = cfg_.tau;
   if (root_->forced_win_move != -1) {
     out.emplace_back(root_->forced_win_move, 1);
     return out;
@@ -1156,7 +1157,7 @@ std::vector<std::pair<int, long>> Search::root_visits() const {
       top = std::max(top, v);
     }
     for (auto &[m, v] : vals)
-      if (const long c = std::lround(100000.0 * std::exp((v - top) / cfg_.tau)); c > 0)
+      if (const long c = std::lround(100000.0 * std::exp((v - top) / tau)); c > 0)
         out.emplace_back(m, c);
     return out;
   }

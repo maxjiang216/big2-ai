@@ -78,6 +78,9 @@ using namespace az_seq_record;
 // Full depth-2 search, see SearchConfig::depth2.
 static bool g_depth2 = false;
 static float g_tau = 0.0455f;
+// depth2: the move played is sampled from value shares at this tau; the policy
+// target keeps g_tau. 0: same as g_tau.
+static float g_play_tau = 0.0f;
 static float g_skip = 0.01f;
 static bool g_blocks = false;
 static int g_block_min = 1;
@@ -423,6 +426,9 @@ static void run_search_selfplay(NNEvaluator &nn, int total_games, int slots_n,
         m = dist->empty() ? kPASS : dist->front().first;
         long bestn = -1;
         for (auto &[mv, n] : *dist) if (n > bestn) { bestn = n; m = mv; }
+      } else if (g_play_tau > 0.0f && dist == &visits) {
+        const auto play = tr.root_visits(g_play_tau);  // sharper than the target
+        m = sample_from_visits(play.empty() ? *dist : play, s.rng);
       } else {
         m = sample_from_visits(*dist, s.rng);
       }
@@ -641,6 +647,7 @@ int main(int argc, char **argv) {
   const int slots = std::atoi(arg(argc, argv, "--slots", "256"));
   g_depth2 = std::atoi(arg(argc, argv, "--depth2", "0"));
   g_tau = (float)std::atof(arg(argc, argv, "--tau", "0.0455"));
+  g_play_tau = (float)std::atof(arg(argc, argv, "--play-tau", "0"));
   g_skip = (float)std::atof(arg(argc, argv, "--skip-replies", "0.01"));
   // --blocks 1: ask for many replies to a move together; needs a net with forward_group.
   g_blocks = std::atoi(arg(argc, argv, "--blocks", "0"));
