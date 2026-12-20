@@ -313,3 +313,7 @@ comparisons so only one thing changes at a time.
 
 Step 1 net: `--net nohist` on branch `no-history` (worktree `../big2-ai-nohist`); steps 1 and 2 are
 compared by `scripts/run_history_comparison.sh` there.
+
+Queued 2026-12-19 after `label-2x2`: `search-retest` (600 deals per arm, log `runs/search-retest.log`,
+read with `web/ab_summary.py`), then `history-comparison` (log `../big2-ai-nohist/runs/`; read the
+"A wins" lines, nohist vs seq per generation). Both use June's self-play search, 200 looks.

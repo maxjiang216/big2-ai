@@ -12,6 +12,7 @@
 //      reply chances). An opponent node is an exact expectation over a fixed
 //      prediction, so such a line can move the root by < P points at most.
 //      Exhausted branches are skipped and do not use up budget.
+// MODEL=path.onnx plays another net (both sides use it).
 import { readFileSync } from 'fs';
 import ort from 'onnxruntime-node';
 import { MoveTable, kPASS, kUs, handSize, seriesValueAfterWin } from './engine.js';
@@ -26,7 +27,7 @@ const PAIRS = parseInt(pairsArg, 10), SEED0 = parseInt(seedArg, 10), SIMS = 100;
 const read = (f) => JSON.parse(readFileSync(new URL(f, import.meta.url), 'utf8'));
 const tbl = new MoveTable(read('./az_moves.json'));
 const series = read('./series_v_gen5.json');
-const session = await ort.InferenceSession.create(new URL('./model.onnx', import.meta.url).pathname,
+const session = await ort.InferenceSession.create(process.env.MODEL ?? new URL('./model.onnx', import.meta.url).pathname,
   { intraOpNumThreads: 1, interOpNumThreads: 1 });
 
 class Variant extends Search {
