@@ -38,7 +38,9 @@ check against answers you already know, not against whether the numbers look rea
 
 - Win estimate against real result, by level, move type and game phase. Use randomly forced
   moves for fair comparisons: chosen moves are biased by having been chosen.
-- Opponent prediction against reality, by move type.
+- Expected against actual counts: over every turn, add up the probability given to each move and
+  compare with how often it was played. Also split by situation, or errors can cancel. Use all
+  turns from the game record, never just the saved training rows.
 - Value loss next to the loss from blind guessing. Equal means suspect the labels first.
 - Share of legal moves never searched, how often search overrules the net, game length, variety.
 - Strength against fixed old opponents as well as the current champion.

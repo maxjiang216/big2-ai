@@ -1,5 +1,7 @@
 'use strict';
 import { createReplay } from './replay.js';
+import { makeCardEl, rankLabel, suitSymbol } from './cards.js';
+import { saveVerdict } from './verdicts.js';
 import {
   numToIdx, idxToNum, countsFromCards, sortHand, playType, validPlay,
 } from './rules.js';
@@ -32,26 +34,9 @@ const state = {
   plies: [],
 };
 
-const replay = createReplay({ Big2, makeCardEl });
+const replay = createReplay({ Big2, makeCardEl, saveVerdict });
 
 // ─── Card Utilities ───────────────────────────────────────────────────────────
-function rankLabel(n) {
-  if (n === 1)  return 'A';
-  if (n === 11) return 'J';
-  if (n === 12) return 'Q';
-  if (n === 13) return 'K';
-  return String(n);
-}
-
-// suit string '0'=♠ '1'=♥ '2'=♣ '3'=♦
-function suitSymbol(s) {
-  return ['♠', '♥', '♣', '♦'][Number(s)];
-}
-
-function isRed(suit) {
-  return suit === '1' || suit === '3';
-}
-
 function getPlay() {
   return playType(state.player.filter(c => c.selected));
 }
@@ -256,27 +241,6 @@ async function cpuChoose() {
 }
 
 // ─── Rendering ────────────────────────────────────────────────────────────────
-
-function makeCardEl(card, small, faceDown) {
-  const el = document.createElement('div');
-  el.className = 'card' + (small ? ' card-small' : '');
-
-  if (faceDown) {
-    el.classList.add('card-back');
-    return el;
-  }
-
-  if (isRed(card.suit)) el.classList.add('red');
-  if (card.selected)    el.classList.add('selected');
-
-  const r = rankLabel(card.number);
-  const s = suitSymbol(card.suit);
-  el.innerHTML =
-    `<span class="corner tl"><span class="r">${r}</span><span class="s">${s}</span></span>` +
-    `<span class="center-suit">${s}</span>` +
-    `<span class="corner br"><span class="r">${r}</span><span class="s">${s}</span></span>`;
-  return el;
-}
 
 function renderHand(cards, container, faceDown, onCardClick) {
   container.innerHTML = '';

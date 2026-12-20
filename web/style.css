@@ -627,3 +627,14 @@ nav span { color: #9ca3af; }
   .replay-moves { max-height: 240px; }
   .replay-nav { margin-left: 0; }
 }
+
+/* Judging a CPU move (replay and review.html) */
+.replay-verdict { background: #1f2937; border-radius: 8px; padding: 14px 16px; }
+.replay-verdict h2 { font-size: 1.05rem; margin-bottom: 10px; }
+.replay-verdict p { margin: 10px 0; }
+.replay-note {
+  width: 100%; padding: 8px 10px; margin-bottom: 10px; font: inherit;
+  color: #f9fafb; background: #111827; border: 1px solid #4b5563; border-radius: 6px;
+}
+.replay-note::placeholder { color: #9ca3af; }
+#review-status { padding: 24px; }

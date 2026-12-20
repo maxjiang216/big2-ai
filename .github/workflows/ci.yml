@@ -54,4 +54,5 @@ jobs:
           node test_rules.mjs
           node test_value_scale.mjs
           node test_replay.mjs
+          node test_review.mjs
           node test_opp1.mjs

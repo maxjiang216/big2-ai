@@ -107,8 +107,22 @@ questioned it) and then missing forced passes (a real bug, but not the main one)
 
 The decisive number came from a group whose right answer was known in advance.
 
+The user then proposed the simplest test for the second bug: over many games, add up the
+probability given to each move and compare with how often it was played. On 1,000 games:
+
+| Opponent turns scored | Passes expected | Passes played | Bombs expected | Bombs played |
+|---|---|---|---|---|
+| All turns | 2,178 | 4,861 | 1,036 | 183 |
+| Only turns the old recorder saved | 1,093 | 1,301 | 245 | 167 |
+
+The second row matters. May's notes (TEACHER_BOOTSTRAP.md) did check this, and called it "aggregate-
+calibrated to the decimal": passes 11.3% predicted, 11.3% actual. The real pass rate was far
+higher. They scored the saved turns, so the check had the same hole
+as the training data and reported that all was well.
+
 ## Lessons
 
+- Never test a model only on data that went through the same filter as its training data.
 - Look at the model's estimates on a few real examples early. It is cheap, and here it started everything.
 - For every training target, find a subset where the right answer is certain, and assert it.
 - Check labels against an independent record of the outcome, not against their own average.

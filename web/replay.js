@@ -69,7 +69,7 @@ const pct = (p) => {
   return x > 0 && x < 1 ? '<1%' : `${Math.round(x)}%`;
 };
 
-export function createReplay({ Big2, makeCardEl }) {
+export function createReplay({ Big2, makeCardEl, saveVerdict = null }) {
   const root = document.getElementById('replay');
   let plies = [];
   let result = null;
@@ -78,6 +78,9 @@ export function createReplay({ Big2, makeCardEl }) {
   let showAll = false;
   let job = null;         // { promise, ply } of a running analysis
   let error = '';
+  // Review mode (review.js): { at, why, label, onNext }. The position is judged
+  // blind: no estimates, no opponent's hand and no later moves until a verdict.
+  let review = null;
 
   const name = (id) => moveLabel(Big2.move(id));
 
@@ -102,20 +105,21 @@ export function createReplay({ Big2, makeCardEl }) {
     job = null;
   }
   function go(i) {
-    if (i < 0 || i >= plies.length || i === at) return;
+    if (i < 0 || i >= plies.length || i === at || blind()) return;
     stopJob();
     at = i; picked = null; showAll = false; error = '';
     render();
   }
-  function open(newPlies, gameResult) {
+  const blind = () => review !== null && !plies[review.at].verdict;
+  function open(newPlies, gameResult, reviewing = null) {
     if (!newPlies.length) return;
-    plies = newPlies; result = gameResult;
+    plies = newPlies; result = gameResult; review = reviewing;
     for (const p of plies) {
       // All analyses of this position; the in-game one (CPU turns) comes first.
       if (!p.analyses) p.analyses = p.info ? [{ label: 'In game', info: p.info }] : [];
       p.shown = p.shown ?? 0;
     }
-    at = Math.max(0, plies.findIndex((p) => p.who === 'cpu'));
+    at = review ? review.at : Math.max(0, plies.findIndex((p) => p.who === 'cpu'));
     picked = null; showAll = false; error = '';
     root.classList.remove('hidden');
     render();
@@ -128,10 +132,10 @@ export function createReplay({ Big2, makeCardEl }) {
   const isOpen = () => !root.classList.contains('hidden');
 
   document.addEventListener('keydown', (e) => {
-    if (!isOpen()) return;
+    if (!isOpen() || e.target.tagName === 'INPUT') return;
     if (e.key === 'ArrowLeft') go(at - 1);
     else if (e.key === 'ArrowRight') go(at + 1);
-    else if (e.key === 'Escape') close();
+    else if (e.key === 'Escape' && !review) close();
     else return;
     e.preventDefault();
   });
@@ -177,11 +181,11 @@ export function createReplay({ Big2, makeCardEl }) {
   }
 
   // ─── Rendering ──────────────────────────────────────────────────────────
-  function handRow(title, cards, raised) {
+  function handRow(title, cards, raised, hidden = false) {
     const up = new Set(raised.map((c) => `${c.number}/${c.suit}`));
     const fan = h('div', 'hand-fan');
     for (const c of cards)
-      fan.append(makeCardEl({ ...c, selected: up.has(`${c.number}/${c.suit}`) }, true, false));
+      fan.append(makeCardEl({ ...c, selected: up.has(`${c.number}/${c.suit}`) }, true, hidden));
     return h('div', 'replay-hand', h('div', 'replay-label', title), fan);
   }
 
@@ -196,22 +200,24 @@ export function createReplay({ Big2, makeCardEl }) {
       trick.append(h('div', 'replay-label', cpu ? 'CPU leads' : 'You lead'));
     }
     return h('div', 'replay-board',
-      handRow(`CPU: ${ply.cpuHand.length} cards`, ply.cpuHand, cpu ? ply.played : []),
+      handRow(`CPU: ${ply.cpuHand.length} cards`, ply.cpuHand, cpu ? ply.played : [], blind() && !cpu),
       trick,
-      handRow(`You: ${ply.playerHand.length} cards`, ply.playerHand, cpu ? [] : ply.played));
+      handRow(`You: ${ply.playerHand.length} cards`, ply.playerHand, cpu ? [] : ply.played, blind() && cpu));
   }
 
   function moveList() {
     const list = h('div', 'replay-moves');
     plies.forEach((p, i) => {
+      if (blind() && i > at) return;
       const b = button('', `replay-move replay-${p.who}` + (i === at ? ' current' : ''), () => go(i));
       b.append(h('span', '', `${i + 1}. ${p.who === 'cpu' ? 'CPU' : 'You'}: ${name(p.moveId)}`));
-      if (p.info) b.append(h('span', 'replay-num', pct(p.info.value)));
+      if (p.info && !blind()) b.append(h('span', 'replay-num', pct(p.info.value)));
       if (i === at) b.setAttribute('aria-current', 'step');
       list.append(b);
     });
     return h('div', 'replay-side',
-      h('div', 'replay-label', 'Moves, with the CPU’s estimate of its own series win chance'), list);
+      h('div', 'replay-label', blind() ? 'Moves so far'
+        : 'Moves, with the CPU’s estimate of its own series win chance'), list);
   }
 
   function reasonText(info, cpu) {
@@ -294,6 +300,40 @@ export function createReplay({ Big2, makeCardEl }) {
     return box;
   }
 
+  // "Does this move look right?" Saved for checking later nets against.
+  function verdictView(ply) {
+    const box = h('section', 'replay-verdict',
+      h('h2', '', `CPU plays ${name(ply.moveId)}. Does that look right?`));
+    const note = h('input', 'replay-note');
+    note.type = 'text';
+    note.placeholder = 'Optional: what would you play, and why?';
+    note.setAttribute('aria-label', 'Comment');
+    note.value = ply.comment ?? '';
+    const row = h('div', 'replay-actions');
+    for (const [id, text] of [['wrong', 'Looks wrong'], ['fine', 'Looks fine'], ['unsure', 'Not sure']]) {
+      const b = button(text, 'btn ' + (ply.verdict === id ? 'btn-green' : 'btn-gray'), async () => {
+        const wasBlind = blind();
+        ply.verdict = id; ply.comment = note.value.trim();
+        render();
+        const where = await saveVerdict({
+          verdict: id, comment: ply.comment, blind: wasBlind, moveId: ply.moveId, move: name(ply.moveId),
+          position: requestForPly(ply, ply.info ? ply.info.sims : 100), info: ply.info,
+          why: review && at === review.at ? review.why : null,
+        });
+        ply.saved = where;
+        render();
+      });
+      b.setAttribute('aria-pressed', String(ply.verdict === id));
+      row.append(b);
+    }
+    box.append(note, row);
+    if (ply.saved) box.append(h('p', 'replay-muted', ply.saved));
+    if (review && at === review.at && ply.verdict)
+      box.append(h('p', 'replay-actual', `Why it was picked: ${review.why}`),
+        button('Next position →', 'btn btn-green', review.onNext));
+    return box;
+  }
+
   function thinkingView(ply) {
     const cpu = ply.who === 'cpu';
     const box = h('section', 'replay-thinking',
@@ -366,16 +406,18 @@ export function createReplay({ Big2, makeCardEl }) {
 
     root.replaceChildren(
       h('header', 'replay-head',
-        h('h1', '', 'Replay'),
-        h('span', 'replay-muted', outcome),
+        h('h1', '', review ? review.label : 'Replay'),
+        h('span', 'replay-muted', blind() ? 'Both sides are the CPU here; “You” is the other seat.' : outcome),
         h('div', 'replay-nav',
-          button('← Back', 'btn btn-gray', () => go(at - 1), at === 0),
+          button('← Back', 'btn btn-gray', () => go(at - 1), at === 0 || blind()),
           h('span', 'replay-num', `${at + 1} / ${plies.length}`),
-          button('Next →', 'btn btn-gray', () => go(at + 1), at === plies.length - 1)),
-        button('Save as file', 'btn btn-gray', download),
-        button('Close', 'btn btn-green', close)),
+          button('Next →', 'btn btn-gray', () => go(at + 1), at === plies.length - 1 || blind())),
+        button('Save as file', 'btn btn-gray', download, blind()),
+        ...(review ? [] : [button('Close', 'btn btn-green', close)])),
       h('div', 'replay-body',
-        h('div', 'replay-main', boardView(ply), thinkingView(ply)),
+        h('div', 'replay-main', boardView(ply),
+          ...(saveVerdict && ply.who === 'cpu' ? [verdictView(ply)] : []),
+          ...(blind() ? [] : [thinkingView(ply)])),
         moveList()));
 
     const list = root.querySelector('.replay-moves');

@@ -211,6 +211,8 @@ for GEN in $(seq "$START" "$END"); do
     { uv run python -m nn.selfplay_report --stats "$(pf "$STATS_DATA" "$GEN")" \
         --player "$PD" --games "$GD" --gen "$GEN" --seconds "$SP_TIME" \
         --append logs/az_metrics.jsonl 2>&1 || echo "  (self-play report failed)"; } | tee_log
+    { uv run python -m scripts.move_ledger "data/az_{}_gen$GEN" models/az_seq.pt 2>&1 \
+        || echo "  (move ledger failed)"; } | tee_log
 
     # ── 2. Train (mixed over the last MIX_GENS gens) ─────────────────────────
     echo "  [2/4] Train gen$GEN ($EPOCHS epochs, mix=$MIX_GENS)..." | tee_log
