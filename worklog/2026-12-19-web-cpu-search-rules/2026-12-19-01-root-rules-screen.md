@@ -55,7 +55,9 @@ merged, 38 with Star1 pruning as well (median 31, max 170; same move as unpruned
 picking by estimate, by a prior/estimate blend, and by phase-2 visits. Both sides use
 `convertNet`. Run `d2-search`, log `runs/d2-search.log`, 1000 deals per arm (seed 100000+).
 
-## Depth 2 + eval loses; the net overrates rare moves
+## Depth 2 + eval loses
+
+**See the correction at the end: the overrating below is at least partly a selection effect.**
 
 Picking by estimate after full depth 2: 0.367 +/- 0.039 hands (207 deals); blend and visits
 about even. 98 disagreements played out both ways: where the estimate's pick had instinct
@@ -72,3 +74,11 @@ pause-and-resume pruning, C = B + one forced rare move per game. Compare on thes
 `convertNet` is now on in `web/worker.js`, so the replay's series percentages are on one scale.
 The disagreement sample grew to 663: under 1% instinct, estimate's pick claimed 0.65 / won
 0.59, usual pick claimed 0.54 / won 0.71. Smaller gap than the first 98 suggested, still real.
+
+**Correction.** The disagreement sample only contains moves chosen *because* their estimate
+was highest, so "claimed > real" is expected from noise alone (winner's curse) and does not
+show that a class of moves is biased. On moves forced at random (`net-metrics-shipped`, first
+487 probes) claimed minus real is +0.02, -0.05, -0.06, -0.01, -0.03 across instinct bands, all
+within about +/-0.1. So: noise plus selection, not demonstrated bias. The final 777
+disagreements (bombs claim 0.72 / win 0.51, unanswerable plays 0.80 / 0.58) carry the same
+caveat; bombs and unanswerable plays need their own random-probe rows.
