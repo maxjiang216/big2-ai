@@ -315,10 +315,20 @@ Step 1 net: `--net nohist` on branch `no-history` (worktree `../big2-ai-nohist`)
 compared by `scripts/run_history_comparison.sh` there.
 
 Queued 2026-12-19 after `label-2x2`: `search-retest` (600 deals per arm, log `runs/search-retest.log`,
-read with `web/ab_summary.py`), then `history-comparison` (log `../big2-ai-nohist/runs/`; read the
-"A wins" lines, nohist vs seq per generation). Both use June's self-play search, 200 looks.
+read with `web/ab_summary.py`).
+
+**Changed 2026-12-19 (user): compare nets only once they have plateaued.** `history-comparison` was
+cancelled before it started. Instead `climb-seq` (log `../big2-ai-nohist/runs/climb-seq.log`) goes
+on from generation 4 of `clean-retries` until 3 generations in a row fail to beat the champion.
+Main question: how high can `az_seq` go? The scale is the win rate against `models/az_seq.pt`.
+To stop it, kill it; to resume, run the same command again:
+`cd ../big2-ai-nohist && OUT=climb_seq NET=seq FROM=clean FROM_GEN=4 scripts/run_climb.sh`.
+Later: the same for `NET=nohist`, then play the two champions against each other. A plateau with June's
+search may be the search's limit, not the net's: then try wider search in self-play.
+
+Both use June's self-play search, 200 looks.
 
 Results of all these runs are kept in `worklog/results/2026-12-clean-reruns/` (summary, full logs,
 metrics, checksums) with the nets in `data/archive/`. Refresh: `scripts/archive_2026_12_19.sh`; the
-queued `archive-results` run does it after `history-comparison`, but committing it is manual
+queued `archive-results` run does it after `climb-seq`, but committing it is manual
 (`git add -f` the metrics: `*.jsonl` is ignored).
