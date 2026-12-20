@@ -81,6 +81,7 @@ static float g_tau = 0.0455f;
 static float g_skip = 0.01f;
 static bool g_blocks = false;
 static int g_block_min = 1;
+static int g_threads = 0;  // search threads; 0: all the machine has, less one
 static bool g_broad = false;
 static float g_line_cut = 0.0f, g_move_cut = SearchConfig{}.move_cut, g_gap = SearchConfig{}.contender_gap;
 static float g_skip_moves = SearchConfig{}.skip_moves;
@@ -306,7 +307,8 @@ static void run_search_selfplay(NNEvaluator &nn, int total_games, int slots_n,
                                 std::vector<GameRow> &gs) {
   StartStateSampler sampler;
   sampler.build(series, natural_frac);
-  const int hw = std::max(1, (int)std::thread::hardware_concurrency() - 1);
+  const int hw = g_threads > 0 ? g_threads
+                               : std::max(1, (int)std::thread::hardware_concurrency() - 1);
   const int n_workers = std::max(1, std::min(hw, slots_n));
   const int per = (slots_n + n_workers - 1) / n_workers;
   const int batch_target = std::max(1, std::min(slots_n, batch_rows ? batch_rows : 512));
@@ -641,6 +643,7 @@ int main(int argc, char **argv) {
   g_skip = (float)std::atof(arg(argc, argv, "--skip-replies", "0.01"));
   // --blocks 1: ask for many replies to a move together; needs a net with forward_group.
   g_blocks = std::atoi(arg(argc, argv, "--blocks", "0"));
+  g_threads = std::atoi(arg(argc, argv, "--threads", "0"));
   g_block_min = std::atoi(arg(argc, argv, "--block-min", "1"));
   // --broad 1: the second phase opens all our moves after the likeliest replies, minus the
   // least likely --skip-moves of probability. Needs --depth2 1 --blocks 1.

@@ -43,15 +43,34 @@ namespace az_search {
 // side: 0 = Us (root player to move), 1 = Opp.
 enum { kUs = 0, kOpp = 1 };
 
-struct SearchState {
-  std::array<int, 13> our_hand;  // root player's exact remaining cards
-  int opp_size;                  // opponent's card count
-  std::array<int, 13> discard;   // cards played so far (fixed on first visit)
-  int last_move;                 // trick to beat; kPASS == lead position
-  int side;                      // who moves at this node
-  int my_pts = kSingleGamePts;   // root player's series points (constant/game)
-  int opp_pts = kSingleGamePts;  // opponent's series points
+// Cards per rank, one byte each. Converts to and from the int arrays used elsewhere.
+struct RankCounts {
+  std::array<std::int8_t, 13> n{};
+  RankCounts() = default;
+  RankCounts(const std::array<int, 13> &a) {
+    for (int r = 0; r < 13; ++r) n[r] = (std::int8_t)a[r];
+  }
+  operator std::array<int, 13>() const {
+    std::array<int, 13> a;
+    for (int r = 0; r < 13; ++r) a[r] = n[r];
+    return a;
+  }
+  std::int8_t &operator[](int r) { return n[r]; }
+  int operator[](int r) const { return n[r]; }
+  bool operator==(const RankCounts &o) const { return n == o.n; }
 };
+
+// Every node of the tree holds one, so it is kept small.
+struct SearchState {
+  RankCounts our_hand;     // root player's exact remaining cards
+  std::int8_t opp_size;    // opponent's card count
+  RankCounts discard;      // cards played so far (fixed on first visit)
+  std::int16_t last_move;  // trick to beat; kPASS == lead position
+  std::int8_t side;        // who moves at this node
+  std::int8_t my_pts = kSingleGamePts;   // root player's series points (constant/game)
+  std::int8_t opp_pts = kSingleGamePts;  // opponent's series points
+};
+static_assert(sizeof(SearchState) <= 34);
 
 struct SearchConfig {
   float c_puct = 1.5f;
@@ -103,17 +122,21 @@ struct SearchConfig {
 
 struct Node;
 
+// There are far more of these than nodes, so they are kept small.
 struct Edge {
+  Edge(int move, float p, Node *c = nullptr)
+      : move_id(move), prior(p), child(c), contender_looks(0), fused_pass(false) {}
   int move_id;
   float prior;
-  Node *child = nullptr;    // owned by this edge (plain tree)
-  bool fused_pass = false;  // transition fused a forced kPASS: the edge's token
-                            // suffix is {move_id, kPASS} (at most one fuse —
-                            // after a fused pass the side to move holds the
-                            // lead, where passing is never forced)
+  Node *child;              // owned by this edge (plain tree)
   float move_value = 0.5f;  // opp-parent edges: NN per-move value q_a baseline
-  long contender_looks = 0;  // depth2: looks given after the first phase
+  int contender_looks : 24;  // depth2: looks given after the first phase
+  bool fused_pass : 1;       // transition fused a forced kPASS: the edge's token
+                             // suffix is {move_id, kPASS} (at most one fuse —
+                             // after a fused pass the side to move holds the
+                             // lead, where passing is never forced)
 };
+static_assert(sizeof(Edge) == 24);
 
 // One possible opponent reply before merging; kept so that a node can be unmerged
 // when it becomes a child of the root (depth2 only).

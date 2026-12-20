@@ -189,7 +189,6 @@ void Search::expand_player(Node *n, const float *logits) {
   // (Cheap lookup; the general forced-win search is reserved for the root.)
   if (auto tb = opp1_move(n->st)) {
     n->edges.push_back(Edge{*tb, 1.0f, nullptr});
-    build_groups(n);
     return;
   }
 
@@ -209,7 +208,6 @@ void Search::expand_player(Node *n, const float *logits) {
   }
   if (sum > 0.0f)
     for (auto &e : n->edges) e.prior /= sum;
-  build_groups(n);
 }
 
 void Search::expand_opp(Node *n, const float *move_value, const float *logits) {
@@ -263,9 +261,9 @@ void Search::expand_opp(Node *n, const float *move_value, const float *logits) {
     }
     n->edges.push_back(Edge{rep, psum, nullptr});
   }
-  build_groups(n);
   if (cfg_.depth2) {
     n->replies.clear();
+    n->replies.reserve(poss.size());
     for (std::size_t i = 0; i < poss.size(); ++i)
       n->replies.push_back({poss[i], probs[i],
                             MOVE_TO_CARDS[poss[i]][13] == n->st.opp_size
@@ -414,7 +412,7 @@ static Edge *select_player(Node *n, double c_puct) {
 
 Edge *Search::select_edge(Node *n) {
   if (n->edges.empty()) return nullptr;
-  if (n->groups.empty()) build_groups(n);  // safety (older nodes)
+  if (n->groups.empty()) build_groups(n);  // first selection here: many nodes never get one
   return (n->st.side == kUs) ? select_player(n, cfg_.c_puct) : select_opp(n);
 }
 
@@ -452,8 +450,8 @@ void Search::unmerge(Node *n) {
   std::stable_sort(edges.begin(), edges.end(),
                    [](const Edge &a, const Edge &b) { return a.prior > b.prior; });
   n->edges = std::move(edges);
-  n->replies.clear();
-  build_groups(n);
+  std::vector<Reply>().swap(n->replies);  // clear() would keep the memory
+  std::vector<EdgeGroup>().swap(n->groups);  // of the merged edges; rebuilt when needed
   recompute_value(n);
 }
 
@@ -1073,6 +1071,7 @@ void Search::release(Node *start) {
     stack.pop_back();
     for (auto &e : cur->edges)
       if (e.child) stack.push_back(e.child);
+    *cur = Node{};  // give the move lists back now, not when the slot is reused
     free_list_.push_back(cur);
     --live_nodes_;
   }

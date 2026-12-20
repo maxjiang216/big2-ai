@@ -543,10 +543,11 @@ void test_advance_root_reuse() {
   const long visited_n = kept->child->N;
 
   const std::size_t before = s.num_nodes();
-  s.advance_root(visited, edge_suffix(*kept));
+  const std::vector<int> suffix = edge_suffix(*kept);  // `kept` is gone after this
+  s.advance_root(visited, suffix);
   assert(s.num_nodes() <= before);            // kept subtree reused; rest freed
   assert(s.root_n() == visited_n);            // prior visits preserved
-  assert(s.history() == edge_suffix(*kept));
+  assert(s.history() == suffix);
 
   // A history that diverges from every resolved edge discards the whole tree:
   // only a fresh, unvisited root remains.
