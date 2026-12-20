@@ -289,3 +289,16 @@ Docs:
   `eval_az_pi_match.cpp:409` seed each deal with `seed + index`, so nearby seeds replay nearly the
   same deals. Fixed in `eval_az_match.cpp`. Each result is fine alone; reruns with a nearby seed
   are not independent.
+
+### Clean rerun plan (user's priority order, 2026-12-19)
+
+Same start, games, generations and search for each; compare head to head on new deals.
+
+1. `az_search`: no game history, but it must see the play on the table. Not the `--no-memory` flag:
+   the table play only reaches `az_seq` through the history, so that flag hides it too. June's
+   memory ablation and the `memory` stage of `clean-retries` have this flaw; ignore both.
+2. `az_seq`: with history (generations 1-4 in `clean-retries`).
+3. `az_seq` + series: first fix the zero-weight score inputs and the mixed value scale in self-play.
+4. `az_pi` -> `az_ii`, with the `az_seq` design as the student. Retrain `az_pi` after the bomb fix first.
+
+Regenerate the `typed_search` teacher games before 1 and 2 share a start: gen 0 data lacks forced turns.
