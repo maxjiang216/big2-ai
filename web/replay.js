@@ -7,8 +7,8 @@
 // Search.explain() summary (mcts.js) that actually produced the move.
 
 // What the game itself uses (worker.js defaults): looks, or the time, whichever runs out first.
-const NORMAL_SIMS = 1000, NORMAL_MS = 2500;
-const DEEP_SIMS = 5000, DEEP_MS = 15000;
+const NORMAL_SIMS = 500, NORMAL_MS = 2500;
+const DEEP_SIMS = 2500, DEEP_MS = 15000;
 const ROWS = 8;          // candidate moves shown before "show all"
 
 const RANKS = ['3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K', 'A', '2'];
