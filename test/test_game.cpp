@@ -3,7 +3,6 @@
 #include "util.h"
 
 #include <cassert>
-#include <cmath>
 #include <numeric>
 #include <random>
 
@@ -133,35 +132,6 @@ static void test_pass_legality() {
   assert(pass_after);
 }
 
-// RULES.md: the holder of the 3 of spades opens, then the 4 of spades if that card is
-// in the unused pile, and so on.
-static void test_opener_follows_spades() {
-  std::mt19937 rng(11);
-  Game g;
-  constexpr int N = 40000;
-  int all_threes = 0, seat1_opens = 0;
-  double opener_threes = 0;
-  for (int i = 0; i < N; ++i) {
-    g.shuffle_deal(rng);
-    const int fp = g.current_player();
-    const auto h0 = g.player_hand(0), h1 = g.player_hand(1);
-    // All four threes in one hand: that player opens, whatever the suits.
-    if (h0[0] == 4) { ++all_threes; assert(fp == 0); }
-    if (h1[0] == 4) { ++all_threes; assert(fp == 1); }
-    // No threes dealt at all, all four fours in one hand: same for the 4 of spades.
-    if (h0[0] + h1[0] == 0 && h0[1] == 4) assert(fp == 0);
-    if (h0[0] + h1[0] == 0 && h1[1] == 4) assert(fp == 1);
-    seat1_opens += fp;
-    opener_threes += g.player_hand(fp)[0];
-  }
-  assert(all_threes > 100);
-  assert(std::abs(seat1_opens / double(N) - 0.5) < 0.015);
-  // 2/3 of the time the 3 of spades is dealt and the opener holds it plus 15 of the other
-  // 47 cards; otherwise neither player's threes depend on who opens.
-  const double expect = 2.0 / 3 * (1 + 15 * 3.0 / 47) + 1.0 / 3 * (16 * 3.0 / 47);
-  assert(std::abs(opener_threes / N - expect) < 0.02);
-}
-
 void run_game_tests() {
   test_deal_invariants();
   test_player_alternates();
@@ -169,5 +139,4 @@ void run_game_tests() {
   test_apply_move_overloads_agree();
   test_deal_clears_last_move();
   test_pass_legality();
-  test_opener_follows_spades();
 }

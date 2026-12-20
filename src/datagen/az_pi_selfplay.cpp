@@ -208,7 +208,6 @@ int main(int argc, char **argv) {
       s.pts[0] = d(s.rng);
       s.pts[1] = d(s.rng);
     }
-    if (fixed_pts[0] >= 0 || series_states) s.game.set_first_player(0);
     s.tree.reset();
     s.sims_done = 0;
     s.waiting = false;
