@@ -23,6 +23,7 @@
 //   ./bin/eval_az_match --model-a models/az_seq.pt \
 //       --classic greedy --deals 1000 --sims 100 --device cuda
 
+#include <algorithm>
 #include "az_pi/pi_nn_eval.h"
 #include "az_pimc/det_value.h"  // determinization-in-tree leaf-value override
 #include "az_search/az_search.h"
@@ -147,7 +148,7 @@ int main(int argc, char **argv) {
   const std::string legacy_opp_b = arg(argc, argv, "--legacy-opp-b", "");
   const std::string classic = arg(argc, argv, "--classic", "");
   const double classic_param = std::atof(arg(argc, argv, "--classic-param", "0"));
-  const int deals = std::atoi(arg(argc, argv, "--deals", "200"));
+  int deals = std::atoi(arg(argc, argv, "--deals", "200"));
   const int sims = std::atoi(arg(argc, argv, "--sims", "100"));
   // B's az search budget (cross-play of different-sims models); defaults to A's.
   const int sims_b = std::atoi(arg(argc, argv, "--sims-b", std::to_string(sims).c_str()));
@@ -216,7 +217,30 @@ int main(int argc, char **argv) {
   if (device_str == "cuda" || (device_str == "auto" && torch::cuda::is_available()))
     device = torch::kCUDA;
 
-  const int total = 2 * deals;
+  // --positions FILE: counterfactual playouts. One position per line:
+  //   first h0[13] h1[13] n hist[n] moveA moveB
+  // (h0/h1 = the DEALT hands, rank counts). Game 2i replays hist then plays moveA,
+  // game 2i+1 plays moveB; the rest is played out by both nets. "A" = the seat that
+  // plays moveA/moveB, so --dump's "A won" is that seat's result. Needs --model-b.
+  struct Pos { int first; std::array<int, 13> h[2]; std::vector<int> hist; int arm[2]; };
+  std::vector<Pos> positions;
+  if (const std::string pf = arg(argc, argv, "--positions", ""); !pf.empty()) {
+    std::FILE *f = std::fopen(pf.c_str(), "r");
+    if (!f) { std::fprintf(stderr, "cannot open %s\n", pf.c_str()); return 2; }
+    Pos p; int n;
+    while (std::fscanf(f, "%d", &p.first) == 1) {
+      for (int k = 0; k < 2; ++k) for (int r = 0; r < 13; ++r) std::fscanf(f, "%d", &p.h[k][r]);
+      std::fscanf(f, "%d", &n); p.hist.assign(n, 0);
+      for (int &m : p.hist) std::fscanf(f, "%d", &m);
+      std::fscanf(f, "%d %d", &p.arm[0], &p.arm[1]);
+      positions.push_back(p);
+    }
+    std::fclose(f);
+    if (!b_is_seq) { std::fprintf(stderr, "--positions needs --model-b\n"); return 2; }
+    std::printf("positions: %zu from %s\n", positions.size(), pf.c_str());
+    deals = (int)positions.size();
+  }
+  const int total = positions.empty() ? 2 * deals : 2 * (int)positions.size();
   const int pool = std::min(slots_n, total);
 
   NNEvaluator nnA(model_a, device, /*max_slots=*/pool, use_kv_cache);
@@ -269,7 +293,7 @@ int main(int argc, char **argv) {
     // base_seed + deal, nearby --seed values replayed almost the same deals.
     s.rng.seed(base_seed * 0x9E3779B9u + (unsigned)deal);
     s.game = Game();
-    s.game.shuffle_deal(s.rng);
+    if (positions.empty()) s.game.shuffle_deal(s.rng);
     s.tree[0].reset(); s.tree[1].reset();
     s.cpu.reset();
     if (!b_is_az) {
@@ -277,6 +301,19 @@ int main(int argc, char **argv) {
       s.cpu->accept_deal(s.game, 1 - s.seat_a);
     }
     s.history.clear();
+    if (!positions.empty()) {
+      const Pos &p = positions[deal];
+      s.game = Game(p.h[0], p.h[1], std::array<int, 13>{}, Move(Move::Combination::kPass), p.first);
+      for (int m : p.hist) { s.game.apply_move(m); s.history.push_back(m); }
+      s.seat_a = s.game.current_player();
+      const int m = p.arm[swap];
+      const auto legal = s.game.get_legal_moves();
+      if (std::find(legal.begin(), legal.end(), m) == legal.end()) {
+        std::fprintf(stderr, "position %d: move %d not legal\n", deal, m);
+        std::exit(3);
+      }
+      s.game.apply_move(m); s.history.push_back(m);
+    }
     s.prefix_dirty_a = s.prefix_dirty_b = true;
     s.mover = 0; s.sims_done = 0;
     s.active = true; s.searching = false; s.waiting = false; s.done = false;
