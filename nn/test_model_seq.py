@@ -17,7 +17,13 @@ from __future__ import annotations
 import numpy as np
 import torch
 
-from nn.model_az_seq import NUM_MOVES, SEQ_CAP, Big2NetSeqAZ, load_token_feats
+from nn.model_az_seq import (
+    NUM_MOVES,
+    SEQ_CAP,
+    Big2NetNoHistAZ,
+    Big2NetSeqAZ,
+    load_token_feats,
+)
 
 torch.manual_seed(0)
 RNG = np.random.default_rng(0)
@@ -123,13 +129,8 @@ def test_bos_alignment(net):
 
 def test_scripted_roundtrip(net):
     s = torch.jit.script(net)
-    assert s.config() == [
-        net.n_layers,
-        net.n_heads,
-        net.head_dim,
-        net.d_model,
-        net.seq_cap,
-    ]
+    assert s.config() == net.config()
+    assert s.config()[3:] == [net.d_model, net.seq_cap]
     B = 3
     toks = _rand_tokens(B, 10)
     lens = torch.tensor([10, 4, 0], dtype=torch.long)
@@ -144,15 +145,55 @@ def test_scripted_roundtrip(net):
     print("ok test_scripted_roundtrip")
 
 
+def test_history_use(net, uses_history: bool):
+    """Both nets must react to the play on the table; only one to older moves."""
+    B, n = 8, 12
+    toks = torch.from_numpy(RNG.integers(1, NUM_MOVES, size=(B, n))).long()
+    lens = torch.full((B,), n, dtype=torch.long)
+    sides = _rand_inputs(B)
+
+    def run(t, path, plen):
+        kv, h = net.encode_prefix(t, lens)
+        return torch.cat(
+            [
+                x.view(B, -1)
+                for x in net.forward_leaf(kv, lens + 1, h, path, plen, *sides)
+            ],
+            dim=1,
+        )
+
+    none, zero = torch.zeros(B, 1).long(), torch.zeros(B).long()
+    base = run(toks, none, zero)
+    older = toks.clone()
+    older[:, :-1] = toks[:, :-1].roll(1, dims=0)
+    same = (run(older, none, zero) - base).abs().amax(1) < 1e-6
+    assert same.all() if not uses_history else not same.any(), "older moves"
+    table = toks.clone()
+    table[:, -1] = table[:, -1] % (NUM_MOVES - 1) + 1
+    assert ((run(table, none, zero) - base).abs().amax(1) > 1e-6).all(), "table play"
+    # Inside the search the play to beat is the last move of the path.
+    path = toks[:, :3]
+    other = path.clone()
+    other[:, 2] = other[:, 2] % (NUM_MOVES - 1) + 1
+    three = torch.full((B,), 3, dtype=torch.long)
+    d = (run(toks, path, three) - run(toks, other, three)).abs().amax(1)
+    assert (d > 1e-6).all(), "table play inside the search"
+    print(f"ok test_history_use uses_history={uses_history}")
+
+
 def main():
     test_token_feats()
-    net = Big2NetSeqAZ(load_token_feats()).eval()
-    with torch.no_grad():
-        test_causal(net)
-        test_kv_equivalence(net, fp16_pool=False)
-        test_kv_equivalence(net, fp16_pool=True)
-        test_bos_alignment(net)
-        test_scripted_roundtrip(net)
+    for cls in (Big2NetSeqAZ, Big2NetNoHistAZ):
+        net = cls(load_token_feats()).eval()
+        n = sum(p.numel() for p in net.parameters())
+        print(f"-- {cls.__name__}: {n:,} weights")
+        with torch.no_grad():
+            test_causal(net)
+            test_kv_equivalence(net, fp16_pool=False)
+            test_kv_equivalence(net, fp16_pool=True)
+            test_bos_alignment(net)
+            test_scripted_roundtrip(net)
+            test_history_use(net, uses_history=cls is Big2NetSeqAZ)
     assert SEQ_CAP >= 66
     print("All seq-model tests passed.")
 
