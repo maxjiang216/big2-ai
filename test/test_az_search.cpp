@@ -324,6 +324,62 @@ void test_tablebase_oracle() {
   assert(me && *me == kSINGLE_START + 12);
 }
 
+// Every proven win holds against real opponent hands: deal them cards consistent
+// with what we see, let them play at random (passes included), follow the proof
+// each turn, and we must go out with them holding at least the promised count.
+void test_proven_wins_hold() {
+  std::mt19937 rng(77);
+  int proven = 0, answered = 0, games = 0;
+  for (int i = 0; i < 20000 && proven < 400; ++i) {
+    std::vector<int> deck;
+    for (int r = 0; r < 13; ++r)
+      for (int c = 0; c < max_cards_in_deck_for_rank(r); ++c) deck.push_back(r);
+    std::shuffle(deck.begin(), deck.end(), rng);
+    std::array<int, 13> ours{}, theirs{}, discard{};
+    const int no = 1 + (int)(rng() % 8), nt = 2 + (int)(rng() % 9), nd = (int)(rng() % 20);
+    std::size_t at = 0;
+    for (int k = 0; k < no; ++k) ++ours[deck[at++]];
+    for (int k = 0; k < nt; ++k) ++theirs[deck[at++]];
+    for (int k = 0; k < nd; ++k) ++discard[deck[at++]];
+    int last = kPASS;
+    if (rng() % 2) {  // they have just led something
+      auto leads = compute_legal_moves(theirs, kPASS);
+      const int m = leads[rng() % leads.size()];
+      if (MOVE_TO_CARDS[m][13] >= nt) continue;
+      for (int r = 0; r < 13; ++r) { theirs[r] -= MOVE_TO_CARDS[m][r]; discard[r] += MOVE_TO_CARDS[m][r]; }
+      last = m;
+    }
+    auto size = [](const std::array<int, 13> &h) { int n = 0; for (int c : h) n += c; return n; };
+    const ForcedWin w = prove_forced_win(ours, discard, size(theirs), last, 1);
+    if (w.move < 0) continue;
+    ++proven;
+    answered += last != kPASS;
+    // Other hands they could hold: reshuffle the unseen cards.
+    std::vector<int> unseen;
+    for (int r = 0; r < 13; ++r)
+      for (int c = 0; c < max_cards_in_deck_for_rank(r) - ours[r] - discard[r]; ++c) unseen.push_back(r);
+    for (int g = 0; g < 20; ++g) {
+      std::shuffle(unseen.begin(), unseen.end(), rng);
+      std::array<int, 13> h = ours, t{}, d = discard;
+      for (int k = 0; k < size(theirs); ++k) ++t[unseen[k]];
+      int trick = last;
+      for (;;) {
+        const ForcedWin now = prove_forced_win(h, d, size(t), trick, 1);
+        assert(now.move >= 0 && now.opp_left >= w.opp_left);  // the proof never lapses
+        for (int r = 0; r < 13; ++r) { h[r] -= MOVE_TO_CARDS[now.move][r]; d[r] += MOVE_TO_CARDS[now.move][r]; }
+        if (size(h) == 0) { assert(size(t) >= w.opp_left); break; }
+        auto replies = compute_legal_moves(t, now.move);
+        const int r = replies[rng() % replies.size()];
+        for (int k = 0; k < 13; ++k) { t[k] -= MOVE_TO_CARDS[r][k]; d[k] += MOVE_TO_CARDS[r][k]; }
+        assert(size(t) > 0);  // they never go out
+        trick = r;  // kPASS: we lead
+      }
+      ++games;
+    }
+  }
+  assert(proven >= 400 && answered >= 50 && games == 20 * proven);
+}
+
 void test_forced_win_extension() {
   // Lead, we hold single '2' + single '3'. The 2 is unbeatable only if the
   // opponent cannot bomb it: bury all three aces in the discard (no ace bomb)
@@ -341,16 +397,17 @@ void test_forced_win_extension() {
 }
 
 void test_forced_move_expansion() {
-  // Lead hand {3, 4, 2}, opp has 2 cards. The single '2' is unbeatable (highest
-  // single; opp can't hold a 4-bomb with 2 cards), but playing it is NOT a proven
-  // win (opp may beat our 3/4 afterward), so find_forced_win does not fire. With
+  // Lead hand {3, 4, 5, 2}, opp has 2 cards. The single '2' is unbeatable (highest
+  // single; opp can't hold a 4-bomb with 2 cards), but the hand is NOT a proven
+  // win (opp may beat two of our low singles), so the proof does not fire. ({3, 4, 2}
+  // is one: lead the 3 and answer whatever beats it with the 2.) With
   // sims=0 the search contributes nothing, so any value/move here comes purely
   // from the NN-valued forced-move expansion. The stub values the post-'2'
-  // (size-2) position at 0.9, so the extension must raise the root to ~0.9 and
+  // (size-3) position at 0.9, so the extension must raise the root to ~0.9 and
   // commit the single '2'.
-  SearchState root{counts({{0, 1}, {1, 1}, {12, 1}}), 2, {}, kPASS, kUs};
+  SearchState root{counts({{0, 1}, {1, 1}, {2, 1}, {12, 1}}), 2, {}, kPASS, kUs};
   StubEval ev;
-  ev.pv = [](const EvalFeatures &f) { return f.our_size == 2 ? 0.9f : 0.3f; };
+  ev.pv = [](const EvalFeatures &f) { return f.our_size == 3 ? 0.9f : 0.3f; };
   Search s(root, {}, {1.5f, /*sims=*/0});
   s.run(ev);
   assert(std::abs(s.root_value() - 0.9f) < 1e-4);
@@ -358,7 +415,7 @@ void test_forced_move_expansion() {
 
   // Negative control: at a RESPONSE position (we lack the initiative) the
   // extension must not fire — nothing to force.
-  SearchState resp{counts({{0, 1}, {1, 1}, {12, 1}}), 2, counts({{2, 1}}),
+  SearchState resp{counts({{0, 1}, {1, 1}, {2, 1}, {12, 1}}), 2, counts({{3, 1}}),
                    kSINGLE_START, kUs};
   StubEval ev2;
   ev2.pv = [](const EvalFeatures &) { return 0.9f; };
@@ -482,12 +539,12 @@ void test_leaf_path_tokens() {
 }
 
 void test_fused_pass_tokens() {
-  // Lead with {3, 4, 2}, opp holds 2 cards, all three aces discarded: after our
+  // Lead with {3, 4, 5, 2}, opp holds 2 cards, all three aces discarded: after our
   // single '2' the opponent provably cannot respond (no higher single, no bomb
   // possible) -> the transition fuses the forced pass. The edge must be marked
   // fused and any deeper leaf's token stream must contain {single2, kPASS}.
-  // (With {3, 2} alone the root is a proven win and is never searched.)
-  SearchState root{counts({{0, 1}, {1, 1}, {12, 1}}), 2, counts({{11, 3}}), kPASS, kUs};
+  // (With fewer low cards the root is a proven win and is never searched.)
+  SearchState root{counts({{0, 1}, {1, 1}, {2, 1}, {12, 1}}), 2, counts({{11, 3}}), kPASS, kUs};
   StubEval ev;
   ev.capture = true;
   Search s(root, {}, {1.5f, 64});
@@ -1107,6 +1164,7 @@ void run_az_search_tests() {
   test_tree_node_bound();
   test_tablebase_oracle();
   test_forced_win_extension();
+    test_proven_wins_hold();
   test_forced_move_expansion();
   test_player_composed_prior();
   test_hierarchical_groups_partition();

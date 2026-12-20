@@ -91,32 +91,16 @@ static std::optional<int> opp1_move(const SearchState &s) {
   return opp1_series_move(s.our_hand);
 }
 
+ForcedWin az_proven_win(const SearchState &s, int beatable) {
+  if (s.side != kUs) return {};  // proves only our own wins
+  return prove_forced_win(s.our_hand, s.discard, s.opp_size, s.last_move, beatable);
+}
+
 bool az_is_forced_win(const SearchState &s, int &first_move) {
-  if (s.side != kUs) return false;  // proves only our own wins
-  if (s.last_move == kPASS) {
-    auto seq = find_forced_win(s.our_hand, s.discard, s.opp_size);
-    if (!seq) return false;
-    first_move = (*seq)[0];
-    return true;
-  }
-  // Answering a trick: a move they cannot beat hands us the lead with them still
-  // at opp_size, so emptying our hand or a forced win from there is a win now.
-  const std::array<int, 13> hand = s.our_hand, discard = s.discard;
-  auto legal = compute_legal_moves(hand, Move(s.last_move));
-  std::sort(legal.begin(), legal.end(), [](int a, int b) {
-    const int ca = MOVE_TO_CARDS[a][13], cb = MOVE_TO_CARDS[b][13];
-    return ca != cb ? ca > cb : a < b;
-  });
-  for (int m : legal) {
-    if (m == kPASS || opponent_can_respond(m, hand, discard, s.opp_size)) continue;
-    std::array<int, 13> nh = hand, nd = discard;
-    for (int r = 0; r < 13; ++r) { nh[r] -= MOVE_TO_CARDS[m][r]; nd[r] += MOVE_TO_CARDS[m][r]; }
-    if (hand_size(nh) == 0 || find_forced_win(nh, nd, s.opp_size)) {
-      first_move = m;
-      return true;
-    }
-  }
-  return false;
+  const ForcedWin w = az_proven_win(s);
+  if (w.move < 0) return false;
+  first_move = w.move;
+  return true;
 }
 
 std::optional<int> az_definitive_move(const SearchState &s, bool allow_forced_win) {
@@ -182,13 +166,15 @@ void Search::finalize_terminal(Node *n) {
     n->terminal = true; n->expanded = true;
     n->nn_value = n->value = loss_value(n->st);
   } else if (n->st.side == kUs) {
-    // A proven win (emptying our hand now, or only moves they cannot beat until
-    // we do) needs no net and no search, wherever it is in the tree. Their count
-    // does not change down such a line, so neither does the value.
-    int fm;
-    if (az_is_forced_win(n->st, fm)) {
-      n->terminal = true; n->expanded = true; n->forced_win_move = fm;
-      n->nn_value = n->value = win_value(n->st);
+    // A proven win (prove_forced_win) needs no net and no search, wherever it is
+    // in the tree. Its value is the win with the fewest cards they can keep.
+    const int k = hand_size(n->st.our_hand) <= cfg_.proof_hand ? cfg_.proof_beatable : 0;
+    const ForcedWin w = az_proven_win(n->st, k);
+    if (w.move >= 0) {
+      SearchState end = n->st;
+      end.opp_size = (std::int8_t)w.opp_left;  // what they can be held to
+      n->terminal = true; n->expanded = true; n->forced_win_move = w.move;
+      n->nn_value = n->value = win_value(end);
     }
   }
 }
@@ -897,12 +883,12 @@ void Search::run(Evaluator &ev) {
 // runs after the simulation budget is spent and needs no evaluator.
 void Search::apply_root_forced_win() {
   if (root_->terminal) return;
-  int fm;
-  if (az_is_forced_win(root_->st, fm)) {
-    root_->forced_win_move = fm;
-    // Opponent only ever passes down a held-lead line, so opp_size (and thus
-    // the points scored) is frozen at its current value.
-    root_->value = win_value(root_->st);
+  const ForcedWin w = az_proven_win(root_->st, cfg_.proof_beatable);
+  if (w.move >= 0) {
+    root_->forced_win_move = w.move;
+    SearchState end = root_->st;
+    end.opp_size = (std::int8_t)w.opp_left;  // what they can be held to
+    root_->value = win_value(end);
   }
 }
 

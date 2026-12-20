@@ -118,6 +118,10 @@ struct SearchConfig {
   float move_cut = 0.02f;
   float contender_gap = 0.10f;
   int reply_group = 8;  // broad: most replies asked for together below the first phase
+  // Proven wins (prove_forced_win) at every node of ours: how many moves the
+  // opponent could answer a proven line may contain. 0: only unbeatable moves.
+  int proof_beatable = 1;
+  int proof_hand = 8;  // ... with at most this many cards in our hand; above it 0 (cost: 13 adds ~12% CPU, 8 ~2%)
 };
 
 struct Node;
@@ -323,6 +327,8 @@ std::optional<int> az_definitive_move(const SearchState &s, bool allow_forced_wi
 
 // True iff `s` is a lead position from which we can force a win (proven).
 bool az_is_forced_win(const SearchState &s, int &first_move);
+// prove_forced_win for the side to move, if that is us (else none).
+ForcedWin az_proven_win(const SearchState &s, int beatable = 1);
 
 }  // namespace az_search
 

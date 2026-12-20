@@ -81,6 +81,21 @@ reasons.add(proven.reason);
   assert.equal(x.reason, 'forced-win');
   assert.equal(moveLabel(tbl.moves[x.moveId]), 'Bomb AAA+J');
 }
+// Saved game 2026-12-20 (hand 3), ply 11: leading 7777 9 Q 2 against 10 cards. The 2
+// can be bombed (3333 / 5555 / 6666), but 7777+9 beats any of those and the Q goes
+// out: a proven win with one move they could answer. The search had advised the 9
+// by visits. (The 9 is proven too; preferring the 2 needs the opponent model.)
+{
+  const st = { ourHand: [0, 0, 0, 0, 4, 0, 1, 0, 0, 1, 0, 0, 1], discard: [0, 2, 0, 0, 0, 3, 0, 1, 3, 1, 3, 2, 0],
+               oppSize: 10, lastMove: kPASS, side: kUs };
+  const s = new Search(tbl, st, [31, 34, 0, 15, 24, 25, 0, 8, 10, 11, 0], { sims: 100 });
+  for (let i = 0; i < 100; ++i) { const r = s.selectLeaf(); if (r) s.applyEval(fakeNet()); }
+  s.finalize();
+  const x = s.explain();
+  assert.equal(x.reason, 'forced-win');
+  assert.ok(['Single 9', 'Single 2'].includes(moveLabel(tbl.moves[x.moveId])));
+  assert.equal(s.forcedWin(st, 0).move, -1);   // not provable with unbeatable moves only
+}
 for (const r of ['finish', 'forced-win', 'solver', 'only-move', 'search']) assert.ok(reasons.has(r), `never saw ${r}`);
 
 // A human turn is analysed from the human's side only.

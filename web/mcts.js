@@ -80,6 +80,10 @@ export class Search {
     this.replyGroup = cfg.replyGroup ?? 8;
     this.blockMin = cfg.blockMin ?? 1;
     this.tau = cfg.tau ?? 0.0455;
+    // Proven wins at every node of ours (forcedWin): how many moves they could answer
+    // a proven line may contain. 0: only unbeatable moves.
+    this.proofBeatable = cfg.proofBeatable ?? 1;
+    this.proofHand = cfg.proofHand ?? 8;   // ... with at most this many cards of ours; above it 0
     this.looks = 0;            // net positions asked for (or steps without any)
     this.phase1Looks = -1;     // looks when phase 2 began
     this.contenderLooks = [];  // per root edge: phase-2 looks
@@ -116,11 +120,12 @@ export class Search {
     if (handSize(n.st.ourHand) === 0) { n.terminal = true; n.expanded = true; n.nnValue = n.value = this.winValue(n.st); }
     else if (n.st.oppSize === 0) { n.terminal = true; n.expanded = true; n.nnValue = n.value = this.lossValue(n.st); }
     else if (n.st.side === kUs) {
-      // A proven win (emptying our hand now, or only moves they cannot beat until we
-      // do) needs no net and no search, wherever it is in the tree. Their count does
-      // not change down such a line, so neither does the value.
-      const fm = this.forcedWin(n.st);
-      if (fm !== -1) { n.terminal = true; n.expanded = true; n.forcedWinMove = fm; n.nnValue = n.value = this.winValue(n.st); }
+      // A proven win (forcedWin) needs no net and no search, wherever it is in the tree.
+      const w = this.forcedWin(n.st, handSize(n.st.ourHand) <= this.proofHand ? this.proofBeatable : 0);
+      if (w.move !== -1) {   // valued at the fewest cards they can keep
+        n.terminal = true; n.expanded = true; n.forcedWinMove = w.move;
+        n.nnValue = n.value = this.winValue({ ...n.st, oppSize: w.oppLeft });
+      }
     }
   }
 
@@ -639,68 +644,72 @@ export class Search {
     return ub;
   }
 
-  findForcedWin(hand, discard, oppCount) {
-    const ub = this.oppUpperBound(hand, discard);
-    // Hands shown to have no forced win (the answer depends only on the hand). Without
-    // it a failing search tries every order of the unbeatable moves.
-    const failed = new Set();
-    const inner = (h, d) => {
-      const key = h.join(',');
-      if (failed.has(key)) return null;
-      const hs = handSize(h);
-      const legal = this.tbl.computeLegalMoves(h, kPASS)
-        .filter((m) => m !== kPASS)
-        .sort((a, b) => {
-          const ca = this.tbl.moves[a].total, cb = this.tbl.moves[b].total;
-          return ca !== cb ? cb - ca : a - b;
-        });
-      for (const mid of legal) {
-        const cards = this.tbl.moves[mid].total;
-        if (cards === hs) return [mid];
-        if (!this.tbl.opponentCanRespond(mid, ub, oppCount)) {
-          const cost = this.tbl.moves[mid].cards;
-          const nh = h.slice(), nd = d.slice();
-          for (let r = 0; r < 13; ++r) { nh[r] -= cost[r]; nd[r] += cost[r]; }
-          const sub = inner(nh, nd);
-          if (sub) return [mid, ...sub];
-        }
-      }
-      failed.add(key);
-      return null;
+  // Port of prove_forced_win (src/core/util.cpp). A proven win for us from st,
+  // leading or answering: the line may contain up to `beatable` moves they could
+  // answer, provided every answer they could hold (passing included) still leaves
+  // us a proven win. Our own passes are not tried. Returns { move, oppLeft }: the
+  // first move and the fewest cards they can be held to when we go out (the line
+  // keeping the most is chosen); move -1 when nothing is proven within `budget`.
+  forcedWin(st, beatable = this.proofBeatable, budget = 2000) {
+    const none = { move: -1, oppLeft: -1 };
+    if (st.side !== kUs) return none;   // proves only our own wins
+    const tbl = this.tbl, memo = new Map();
+    let left = budget;
+    const play = (h, d, m) => {
+      const c = tbl.moves[m].cards, nh = h.slice(), nd = d.slice();
+      for (let r = 0; r < 13; ++r) { nh[r] -= c[r]; nd[r] += c[r]; }
+      return [nh, nd];
     };
-    return inner(hand.slice(), discard.slice());
-  }
-
-  // First move of a proven win for us from st (leading or answering), or -1.
-  forcedWin(st) {
-    if (st.side !== kUs) return -1;
-    const { ourHand, discard, oppSize, lastMove } = st;
-    if (lastMove === kPASS) {
-      const seq = this.findForcedWin(ourHand, discard, oppSize);
-      return seq ? seq[0] : -1;
-    }
-    // Answering a trick: a move they cannot beat gives us the lead with them still
-    // at oppSize, so emptying our hand or a forced win from there is a win now.
-    const ub = this.oppUpperBound(ourHand, discard);
-    const legal = this.tbl.computeLegalMoves(ourHand, lastMove)
-      .filter((m) => m !== kPASS)
-      .sort((a, b) => this.tbl.moves[b].total - this.tbl.moves[a].total || a - b);
-    for (const m of legal) {
-      if (this.tbl.opponentCanRespond(m, ub, oppSize)) continue;
-      const cost = this.tbl.moves[m].cards;
-      const nh = ourHand.slice(), nd = discard.slice();
-      for (let r = 0; r < 13; ++r) { nh[r] -= cost[r]; nd[r] += cost[r]; }
-      if (handSize(nh) === 0 || this.findForcedWin(nh, nd, oppSize)) return m;
-    }
-    return -1;
+    // Us to move: the fewest cards we can hold them to when we go out, -1 if unproven.
+    const ours = (h, d, opp, last, k, out) => {
+      const key = `${h.join('')}|${d.join('')}|${opp}|${last}|${k}`;
+      if (!out && memo.has(key)) return memo.get(key);
+      if (--left < 0) return -1;
+      const hs = handSize(h);
+      const legal = tbl.computeLegalMoves(h, last).filter((m) => m !== kPASS)
+        .sort((a, b) => tbl.moves[b].total - tbl.moves[a].total || a - b);
+      const ub = this.oppUpperBound(h, d);
+      let best = -1, bestMove = -1;
+      for (const m of legal) {
+        if (tbl.moves[m].total === hs) { best = opp; bestMove = m; break; }
+        const [nh, nd] = play(h, d, m);
+        let v;
+        if (!tbl.opponentCanRespond(m, ub, opp)) v = ours(nh, nd, opp, kPASS, k, null);
+        else if (k === 0) continue;
+        else v = theirs(nh, nd, opp, m, k - 1);
+        if (v > best) { best = v; bestMove = m; if (best === opp) break; }   // cannot keep more
+      }
+      memo.set(key, best);   // a failure for lack of budget too: less complete, never wrong
+      if (out) out.move = bestMove;
+      return best;
+    };
+    // Them to move, answering our move m: the worst case over everything they could do.
+    const theirs = (h, d, opp, m, k) => {
+      let worst = ours(h, d, opp, kPASS, k, null);   // they pass
+      if (worst < 0) return -1;
+      for (const r of tbl.computePossibleMoves(h, d, opp, m, false)) {
+        if (r === kPASS) continue;
+        const c = tbl.moves[r].total;
+        if (c >= opp) return -1;   // they go out
+        const nd = d.slice(), rc = tbl.moves[r].cards;
+        for (let i = 0; i < 13; ++i) nd[i] += rc[i];
+        const v = ours(h, nd, opp - c, r, k, null);
+        if (v < 0) return -1;
+        worst = Math.min(worst, v);
+      }
+      return worst;
+    };
+    const out = { move: -1 };
+    const l = ours(st.ourHand.slice(), st.discard.slice(), st.oppSize, st.lastMove, beatable, out);
+    return l >= 0 ? { move: out.move, oppLeft: l } : none;
   }
 
   // Also done when the root is made; kept for a root that came from elsewhere.
   applyRootForcedWin() {
     const n = this.root;
     if (n.terminal) return;
-    const fm = this.forcedWin(n.st);
-    if (fm !== -1) { n.forcedWinMove = fm; n.value = this.winValue(n.st); }
+    const w = this.forcedWin(n.st);
+    if (w.move !== -1) { n.forcedWinMove = w.move; n.value = this.winValue({ ...n.st, oppSize: w.oppLeft }); }
   }
 
   finalize() { this.applyRootForcedWin(); }

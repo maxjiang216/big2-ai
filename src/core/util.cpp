@@ -5,6 +5,7 @@
 #include <iostream>
 #include <optional>
 #include <cstdint>
+#include <unordered_map>
 #include <unordered_set>
 
 // ---------------------------------------------------------------------------
@@ -460,6 +461,108 @@ find_forced_win(const std::array<int, 13> &hand,
   }
   ctx.start = pack_hand(hand);
   return find_forced_win_inner(hand, ctx);
+}
+
+namespace {
+
+struct ProofKey {
+  std::uint64_t a, b;
+  bool operator==(const ProofKey &o) const { return a == o.a && b == o.b; }
+};
+struct ProofKeyHash {
+  std::size_t operator()(const ProofKey &k) const {
+    return (std::size_t)(k.a * 0x9E3779B97F4A7C15ull ^ (k.b + 0x632BE59BD9B4E019ull + (k.a << 6)));
+  }
+};
+
+HandBits possible_bits(const std::array<int, 13> &hand, const std::array<int, 13> &discard) {
+  HandBits b{};
+  for (int r = 0; r < 13; ++r) {
+    const int om = max_cards_in_deck_for_rank(r) - hand[r] - discard[r];
+    if (om <= 0) continue;
+    b.at1 |= static_cast<uint16_t>(1u << r);
+    if (om >= 2) b.at2 |= static_cast<uint16_t>(1u << r);
+    if (om >= 3) b.at3 |= static_cast<uint16_t>(1u << r);
+    if (om >= 4) b.at4 |= static_cast<uint16_t>(1u << r);
+  }
+  return b;
+}
+
+struct Prover {
+  int budget;
+  // Results by position; a failure for lack of budget is stored too, which only
+  // makes the proof less complete, never wrong.
+  std::unordered_map<ProofKey, int, ProofKeyHash> memo;
+
+  // Us to move: the fewest cards we can hold them to when we go out, -1 if unproven.
+  int ours(const std::array<int, 13> &hand, const std::array<int, 13> &discard, int opp,
+           int last, int k, int *move_out) {
+    const ProofKey key{pack_hand(hand) | (std::uint64_t)opp << 39 | (std::uint64_t)k << 45,
+                       pack_hand(discard) | (std::uint64_t)last << 39};
+    if (!move_out) {
+      auto it = memo.find(key);
+      if (it != memo.end()) return it->second;
+    }
+    if (--budget < 0) return -1;
+    int hs = 0;
+    for (int c : hand) hs += c;
+    std::vector<int> legal = compute_legal_moves(hand, last);
+    legal.erase(std::remove(legal.begin(), legal.end(), kPASS), legal.end());
+    std::sort(legal.begin(), legal.end(), [](int x, int y) {
+      const int cx = MOVE_TO_CARDS[x][13], cy = MOVE_TO_CARDS[y][13];
+      return cx != cy ? cx > cy : x < y;
+    });
+    const HandBits ob = possible_bits(hand, discard);
+    int best = -1, best_move = -1;
+    for (int m : legal) {
+      if (MOVE_TO_CARDS[m][13] == hs) { best = opp; best_move = m; break; }
+      std::array<int, 13> nh = hand, nd = discard;
+      for (int r = 0; r < 13; ++r) { nh[r] -= MOVE_TO_CARDS[m][r]; nd[r] += MOVE_TO_CARDS[m][r]; }
+      int v;
+      if (!opponent_can_respond(m, ob, opp)) v = ours(nh, nd, opp, kPASS, k, nullptr);
+      else if (k == 0) continue;
+      else v = theirs(nh, nd, opp, m, k - 1);
+      if (v > best) {
+        best = v;
+        best_move = m;
+        if (best == opp) break;  // they cannot be held to more
+      }
+    }
+    memo[key] = best;
+    if (move_out) *move_out = best_move;
+    return best;
+  }
+
+  // Them to move, answering our move m: the worst case over everything they could do.
+  int theirs(const std::array<int, 13> &hand, const std::array<int, 13> &discard, int opp,
+             int m, int k) {
+    int worst = ours(hand, discard, opp, kPASS, k, nullptr);  // they pass
+    if (worst < 0) return -1;
+    for (int r : compute_possible_moves(hand, discard, opp, Move(m), false)) {
+      if (r == kPASS) continue;
+      const int c = MOVE_TO_CARDS[r][13];
+      if (c >= opp) return -1;  // they go out
+      std::array<int, 13> nd = discard;
+      for (int i = 0; i < 13; ++i) nd[i] += MOVE_TO_CARDS[r][i];
+      const int v = ours(hand, nd, opp - c, r, k, nullptr);
+      if (v < 0) return -1;
+      worst = std::min(worst, v);
+    }
+    return worst;
+  }
+};
+
+}  // namespace
+
+ForcedWin prove_forced_win(const std::array<int, 13> &hand,
+                           const std::array<int, 13> &discard, int opp_count,
+                           int last_move, int beatable, int budget) {
+  Prover p{budget, {}};
+  ForcedWin out;
+  int move = -1;
+  const int left = p.ours(hand, discard, opp_count, last_move, beatable, &move);
+  if (left >= 0) { out.move = move; out.opp_left = left; }
+  return out;
 }
 
 std::vector<int> compute_possible_moves(const std::array<int, 13> &player_hand,

@@ -175,4 +175,19 @@ find_forced_win(const std::array<int, 13> &hand,
                 const std::array<int, 13> &discard,
                 int opp_count);
 
+// A proven win for the side to move (us), leading (last_move == kPASS) or
+// answering last_move. Generalizes find_forced_win: a line may contain up to
+// `beatable` moves the opponent could answer, provided every answer they could
+// hold (passing included) still leaves us a proven win. Our own passes are not
+// tried (sound, not complete). Returns the first move and the fewest cards the
+// opponent can be held to when we go out (the line that keeps the most is
+// chosen), or move == -1 when nothing is proven within `budget` positions.
+struct ForcedWin {
+  int move = -1;
+  int opp_left = -1;
+};
+ForcedWin prove_forced_win(const std::array<int, 13> &hand,
+                           const std::array<int, 13> &discard, int opp_count,
+                           int last_move, int beatable = 1, int budget = 2000);
+
 #endif
