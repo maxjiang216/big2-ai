@@ -70,3 +70,8 @@ Equally safe plays (`scripts/wasted_strength.py data/hf 3000`, gen0 at 200 sims)
 had a weaker same-shape alternative beaten by exactly the same cards, the stronger one was the
 favourite 18.0% of the time (chance 51%): full house 41%, triple 40%, pair 32%, single 9%. 1,753
 cases in 3,000 games. Idea from a user verdict in the review queue. Baseline for later generations.
+
+Note: gen 1's rematch in `clean-retries` (0.592 again, 1776/3000) is NOT an independent
+confirmation. Seeds 99 and 101 shared 1,498 of 1,500 deals. Fixed before gen 2's match.
+Bombs (`scripts/broken_bombs.py data/hf 20000`, gen0): with a bomb in hand and another option, the
+favourite breaks it 1.3% of the time when leading, 2.7% when answering (instinct 12.5%, 10.7%).

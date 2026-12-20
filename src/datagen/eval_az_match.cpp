@@ -211,7 +211,9 @@ int main(int argc, char **argv) {
     s.gidx = next_game++;
     const int deal = s.gidx / 2, swap = s.gidx % 2;
     s.seat_a = swap;  // A plays seat 0 in swap 0, seat 1 in swap 1
-    s.rng.seed(base_seed + (unsigned)deal);  // same shuffle for both swaps -> paired
+    // Same shuffle for both swaps -> paired. The seed is spread out first: with
+    // base_seed + deal, nearby --seed values replayed almost the same deals.
+    s.rng.seed(base_seed * 0x9E3779B9u + (unsigned)deal);
     s.game = Game();
     s.game.shuffle_deal(s.rng);
     s.tree[0].reset(); s.tree[1].reset();

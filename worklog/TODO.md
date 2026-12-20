@@ -282,3 +282,10 @@ Docs:
 - [ ] `web/README.md:38-41` claims the running points "feed the net's `sides[3]/[4]`" —
   true of the wiring, false of the effect. `web/worker.js:8` says the opposite of
   `worker.js:51`. Both need correcting alongside the series work.
+
+## Added 2026-12-19
+
+- [ ] `eval_match.cpp:230`, `eval_nn_match.cpp:108`, `eval_nn_vs_classic.cpp:222`, `az_regret.cpp:164`,
+  `eval_az_pi_match.cpp:409` seed each deal with `seed + index`, so nearby seeds replay nearly the
+  same deals. Fixed in `eval_az_match.cpp`. Each result is fine alone; reruns with a nearby seed
+  are not independent.
