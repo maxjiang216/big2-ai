@@ -57,6 +57,11 @@ rate): reply possible -0.062 +-0.018, no reply possible +0.003 +-0.075, passing 
 Passing against the usual move from the same deal: +0.115 +-0.046. Fits P: plays are underrated
 when the opponent might be stuck. Rerun on the `hidden-forced` nets to confirm.
 
+Result: full vs champion 0.592 [0.574, 0.609]; full vs control 0.581 [0.563, 0.598]. Calibration,
+500 games each: reply log loss 1.283 full, 1.492 control, 1.803 gen0. Full overpredicts passes
+(0.427 / 0.356) and its searched estimates are +0.151 high (control +0.079, gen0 +0.028).
+Control vs champion was not played: run `labels-only`, queued after `clean-retries`.
+
 Run `clean-retries`: `scripts/run_clean_retries.sh`, starts when `hidden-forced` finishes. Generations
 2-4, auxiliary heads on/off, memory on/off (loss only), `az_ii` self-play fine-tune. Look for
 PROMOTED lines and each generation against `models/az_seq.pt`. Series nets not included.

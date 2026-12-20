@@ -132,10 +132,24 @@ as the training data and reported that all was well.
   a toy run that must improve.
 - Record conclusions with the evidence they rest on, so they can be withdrawn together.
 
-## Still open
+## Result after the fixes
 
-Whether clean self-play actually improves the player is not known yet. If it does not, the bug
-was real but was not the only thing holding the project back, and this document must say so.
+One generation, 20,000 clean self-play games, 1,500 paired deals per match (3,000 games):
+
+| Match | Games won | 95% interval |
+|---|---|---|
+| Both fixes vs the shipped net (gen 0) | 59.2% | 57.4-60.9% |
+| Both fixes vs clean labels only | 58.1% | 56.3-59.8% |
+
+This is the first self-play generation in the project to beat gen 0; the June ones scored about 48%.
+
+It also complicates the story. The two trained nets differ only in the forced turns, so those turns
+are worth about 8 points. Clean labels alone look worth about 1 point after one generation, but
+that is inferred from the two matches, not measured (run `labels-only`). The scrambled labels were
+the more shocking bug; the missing forced turns may have cost more strength.
+
+Not solved: the new net now expects too many passes (43% of replies against 36%), and its
+estimates after searching run about 15 points too high.
 
 ## Evidence
 
