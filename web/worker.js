@@ -1,5 +1,5 @@
 /**
- * Web Worker: ONNX Runtime Web (WASM) + plain-tree MCTS for the Big2 AZ player.
+ * Web Worker: ONNX Runtime Web (WASM) + the depth-2 search (mcts.js) for the Big2 AZ player.
  * Runs off the main thread so the UI stays responsive.
  *
  * model.onnx I/O (from nn/export_az_seq_onnx.py):
@@ -7,10 +7,12 @@
  *   outputs: value [1,1],  policy [1,138],  behavior [1,458],  qa [1,458]
  *   sides = [oppSize/16, ourSize/16, ownerToMove?1:0, myPts/50, oppPts/50]   (49, 49 for a single-game net)
  *
- * Message in : { type:'move', reqId, hand:[13], discard:[13], oppCount, lastMove, history:[ids], sims? }
+ * Message in : { type:'move', reqId, hand:[13], discard:[13], oppCount, lastMove, history:[ids], sims?, depth2? }
+ *              depth2 (default true): every move against every likely reply first, then the
+ *              best fully checked move; false: the old plain search, the most-visited move.
  *              { type:'cancel', reqId }   abandon a queued or running search
  * Message out: { type:'move', reqId, moveId, info }   (info = Search.explain())
- *              { type:'progress', reqId, done, total }
+ *              { type:'progress', reqId, done, total }   (depth 2 may run past total: done <= total kept)
  *              { type:'ready' }   |   { type:'error', reqId?, error }
  */
 import * as ort from 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.min.mjs';
@@ -23,7 +25,7 @@ ort.env.wasm.numThreads = 1;
 const MODEL_URL = new URL('./model.onnx', import.meta.url).href;
 const MOVES_URL = new URL('./az_moves.json', import.meta.url).href;
 const SERIES_URL = new URL('./series_v_gen5.json', import.meta.url).href;
-const DEFAULT_SIMS = 100;
+const DEFAULT_SIMS = 200;
 const SEQ_CAP = 65;       // longest token sequence model.onnx accepts
 const PTS_NORM = 50.0;   // kPtsNorm / kSeriesTarget (matches the training pipeline)
 
@@ -82,16 +84,24 @@ async function chooseMove(msg) {
     myPts: msg.myPts | 0,    // CPU (root player) series points
     oppPts: msg.oppPts | 0,  // human opponent series points
   };
-  const search = new Search(tbl, root, msg.history || [], {
-    sims: msg.sims || DEFAULT_SIMS, training: false, seriesTable, convertNet: true,
-  });
   const sims = msg.sims || DEFAULT_SIMS;
-  for (let i = 0; i < sims; ++i) {
+  const depth2 = msg.depth2 ?? true;
+  const search = new Search(tbl, root, msg.history || [], {
+    sims, training: false, seriesTable, convertNet: true, depth2,
+  });
+  let lastReport = 0;
+  for (let looks = 0; search.wantsMore(looks);) {
     if (cancelled.has(msg.reqId)) throw new Error('cancelled');
-    if (i > 0 && i % 50 === 0)
-      self.postMessage({ type: 'progress', reqId: msg.reqId, done: i, total: sims });
-    const req = search.selectLeaf();
-    if (req) search.applyEval(await evalLeaf(req.feat));
+    if (looks - lastReport >= 50) {   // the first phase can run past the budget
+      lastReport = looks;
+      self.postMessage({ type: 'progress', reqId: msg.reqId, done: looks, total: Math.max(sims, looks + 1) });
+    }
+    const asked = search.selectLooks();
+    looks += Math.max(1, asked.length);
+    if (!asked.length) continue;
+    const answers = [];
+    for (const f of asked) answers.push(await evalLeaf(f));
+    search.applyLooks(answers);
   }
   search.finalize();
   return search.explain();

@@ -6,6 +6,7 @@
 // Takes the plies recorded by cardgame.js; each CPU ply carries the
 // Search.explain() summary (mcts.js) that actually produced the move.
 
+const NORMAL_SIMS = 200;   // what the game itself uses (worker.js DEFAULT_SIMS)
 const DEEP_SIMS = 1000;
 const ROWS = 8;          // candidate moves shown before "show all"
 
@@ -264,7 +265,10 @@ export function createReplay({ Big2, makeCardEl, saveVerdict = null }) {
       case 'forced-win': return `${who} plays ${mv}. It proved a win: the opponent can’t answer anything in the rest of the line.`;
       case 'solver':     return `${who} plays ${mv}. With the opponent on 1 card, an exact endgame solver chooses the move, not the search.`;
       case 'only-move':  return `${who} plays ${mv}. It was the only legal option.`;
-      default:           return `${who} plays ${mv}. It looked ahead ${info.sims} times and picked the move it examined most.`;
+      default:
+        if (info.depth2)
+          return `${who} plays ${mv}. It checked every move against every likely reply, then looked ahead ${info.looks} times in all, and picked the move with the best fully checked estimate.`;
+        return `${who} plays ${mv}. It looked ahead ${info.sims} times and picked the move it examined most.`;
     }
   }
 
@@ -289,7 +293,8 @@ export function createReplay({ Big2, makeCardEl, saveVerdict = null }) {
       body.append(h('tr', c.moveId === picked ? 'picked' : '', first,
         h('td', 'replay-num', pct(c.prior)),
         h('td', 'replay-num', String(c.visits)),
-        h('td', 'replay-num', c.value === null ? 'not examined' : handPct(c)),
+        h('td', 'replay-num', c.value === null ? 'not examined'
+          : info.depth2 && !c.checked ? `${handPct(c)}, ruled out` : handPct(c)),
         h('td', 'replay-num replay-muted', c.value === null ? '' : pct(c.value))));
     }
     const wrap = h('div', 'replay-table', h('table', '', h('thead', '', head), body));
@@ -396,9 +401,10 @@ export function createReplay({ Big2, makeCardEl, saveVerdict = null }) {
         box.append(h('p', 'replay-muted',
           `Estimated chance ${cpu ? 'the CPU wins' : 'you win'} this hand: ${handPct(info, 'handNet', 'netValue')} at first glance, ${handPct(info)} after searching (series: ${pct(info.value)}).`));
 
-      // The search picks by visits, so a thinly examined move can look better.
+      // The plain search picks by visits, so a thinly examined move can look better.
+      // (Depth 2 picks by value; a move not fully checked was ruled out.)
       const chosen = info.candidates.find((c) => c.moveId === info.moveId);
-      if (info.reason === 'search' && chosen && chosen.value !== null) {
+      if (info.reason === 'search' && !info.depth2 && chosen && chosen.value !== null) {
         const top = info.candidates.filter((c) => c.value !== null)
           .reduce((a, b) => (b.value > a.value ? b : a));
         if (top.value - chosen.value >= 0.01)
@@ -424,11 +430,11 @@ export function createReplay({ Big2, makeCardEl, saveVerdict = null }) {
     } else {
       if (!cpu && !ply.analyses.length && !forcedPass(ply))
         actions.append(button('What would the CPU play?', 'btn btn-indigo',
-          () => analyse(ply, 100, 'Normal')));
+          () => analyse(ply, NORMAL_SIMS, 'Normal')));
       const decided = entry && entry.info.reason !== 'search';
       if (entry && !decided && !ply.analyses.some((a) => a.info.sims === DEEP_SIMS))
-        actions.append(button('Think 10× longer', 'btn btn-indigo',
-          () => analyse(ply, DEEP_SIMS, '10× longer')));
+        actions.append(button('Think 5× longer', 'btn btn-indigo',
+          () => analyse(ply, DEEP_SIMS, '5× longer')));
     }
     if (actions.childNodes.length) box.append(actions);
     if (error) box.append(h('p', 'replay-warn', error));
