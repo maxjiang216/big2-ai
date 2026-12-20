@@ -462,10 +462,15 @@ Search::Bound Search::reply_bound(const Node *n) const {
   const double win = win_value(n->st);
   double v = 0.0;
   int next = -1;
+  // Edges are sorted by probability, so the skipped tail is everything from `tail` on.
+  int tail = (int)n->edges.size();
+  for (double p = 0.0; tail > 1; --tail)
+    if ((p += n->edges[tail - 1].prior) > cfg_.skip_replies) break;
   for (int i = 0; i < (int)n->edges.size(); ++i) {
     const Edge &e = n->edges[i];
     if (e.child && e.child->expanded) v += (double)e.prior * e.child->value;
-    else if (MOVE_TO_CARDS[e.move_id][13] == n->st.opp_size) v += (double)e.prior * e.move_value;
+    else if (i >= tail || MOVE_TO_CARDS[e.move_id][13] == n->st.opp_size)
+      v += (double)e.prior * e.move_value;
     else {
       v += (double)e.prior * win;
       if (next == -1) next = i;  // edges are sorted, so this is the likeliest one

@@ -847,7 +847,7 @@ SearchState random_position(std::mt19937 &rng) {
 void test_depth2_matches_brute_force() {
   std::mt19937 rng(5);
   int tested = 0;
-  long pruned = 0, full = 0;
+  long pruned = 0, full = 0, skipped = 0;
   while (tested < 300) {
     const SearchState root = random_position(rng);
     const auto legal = compute_legal_moves(root.our_hand, Move(root.last_move));
@@ -862,10 +862,18 @@ void test_depth2_matches_brute_force() {
     }
     SearchConfig cfg{1.5f, 1, 0, rng() % 2 == 0};  // budget 1: the first phase only
     cfg.depth2 = true;
+    cfg.skip_replies = 0.0f;
     Search s(root, {}, cfg);
     s.run(fast);
     assert(std::abs(s.root_value() - best) < 1e-4);
     assert(s.best_move() == best_move);
+    // Skipping 5% of the replies saves looks and moves no value by more than 5%.
+    HashEval lazy;
+    cfg.skip_replies = 0.05f;
+    Search t(root, {}, cfg);
+    t.run(lazy);
+    assert(std::abs(t.root_value() - best) <= 0.05 + 1e-4);
+    skipped += lazy.calls;
     pruned += fast.calls;
     full += slow.calls;
     // The leader has the largest share, and every move keeps one.
@@ -874,7 +882,7 @@ void test_depth2_matches_brute_force() {
     for (auto [m, n] : shares) { top = std::max(top, n); if (m == best_move) mine = n; }
     assert(mine == top);
   }
-  assert(pruned < full);
+  assert(pruned < full && skipped < pruned);
 }
 
 // The second phase fills the budget exactly, and the tree survives a real move.

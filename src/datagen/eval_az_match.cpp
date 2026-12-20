@@ -156,6 +156,8 @@ int main(int argc, char **argv) {
   // Full depth-2 search (SearchConfig::depth2) for either side.
   const bool depth2_a = std::atoi(arg(argc, argv, "--depth2-a", "0"));
   const bool depth2_b = std::atoi(arg(argc, argv, "--depth2-b", "0"));
+  const float skip_a = (float)std::atof(arg(argc, argv, "--skip-replies-a", "0.01"));
+  const float skip_b = (float)std::atof(arg(argc, argv, "--skip-replies-b", "0.01"));
   const int slots_n = std::atoi(arg(argc, argv, "--slots", "512"));
   const unsigned base_seed = (unsigned)std::strtoul(arg(argc, argv, "--seed", "42"), nullptr, 10);
   std::string device_str = arg(argc, argv, "--device", "cuda");
@@ -342,6 +344,7 @@ int main(int argc, char **argv) {
               st, s.history, [&] {
                 SearchConfig sc{1.5f, seat_sims, tseed, false};
                 sc.depth2 = useA ? depth2_a : depth2_b;
+                sc.skip_replies = useA ? skip_a : skip_b;
                 return sc;
               }());
         else

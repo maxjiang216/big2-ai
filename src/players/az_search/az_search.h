@@ -72,6 +72,10 @@ struct SearchConfig {
   // How sharply root_visits() prefers better moves: a move worth `tau` less gets
   // 1/e of the share. 0.0455 makes 5 points a factor of 3.
   float tau = 0.0455f;
+  // The least likely replies, up to this much probability in total, are not looked
+  // at: they count at the net's own value for them. The error in a move's value
+  // cannot exceed this.
+  float skip_replies = 0.01f;
 };
 
 struct Node;
