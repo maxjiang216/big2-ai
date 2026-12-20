@@ -43,6 +43,7 @@ generations() {
       --stats-out ${d}_stats.parquet || return 1
     uv run python -m nn.selfplay_report --stats ${d}_stats.parquet --player ${d}_player.parquet \
       --games ${d}_games.parquet --gen "$g" --append logs/${OUT}_metrics.jsonl
+    uv run python -m scripts.move_ledger "$d" "$champ"
     G=() P=() O=()
     for ((i = g; i >= 1 && i > g - 3; i--)); do
       G+=(data/${OUT}_gen${i}_games.parquet); P+=(data/${OUT}_gen${i}_player.parquet); O+=(data/${OUT}_gen${i}_opp.parquet)
@@ -70,7 +71,7 @@ az_ii() {
   local d=data/${OUT}_ii
   bin/az_selfplay --games $((GAMES / 2)) --sims 200 --slots 2048 --device cuda --seed 6001 --model models/az_ii_gen1.ts.pt \
     --no-explore --series-v $VII --player-out ${d}_player.parquet --opp-out ${d}_opp.parquet --games-out ${d}_games.parquet || return 1
-  uv run python nn/train_az_ii.py --data $d --series-v $VII --init models/az_ii_gen1.pt --epochs "$EPOCHS" \
+  uv run python -m nn.train_az_ii --data $d --series-v $VII --init models/az_ii_gen1.pt --epochs "$EPOCHS" \
     --out models/${OUT}_ii.pt 2>&1 | grep -E '\[ii\]|Error'
   uv run python -m nn.export_az_ii --ckpt models/${OUT}_ii.pt --out models/${OUT}_ii.ts.pt || return 1
   for b in models/az_ii_gen1.ts.pt models/az_seq.pt; do
