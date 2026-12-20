@@ -51,3 +51,8 @@ an A is 0.41 (real 0.58), after a 2 0.37 (real 0.66). Proven wins: estimate 0.90
 Run `hidden-forced`: `scripts/run_hidden_forced_experiment.sh`, 20k games, 30 epochs per net.
 Both nets have clean labels; they differ only in P. Read full vs champion for "does clean
 self-play improve", full vs control for "does P matter".
+
+Randomly forced moves, gen0 net (`runs/net-metrics-v2.log`, 2559 moves, claimed minus real win
+rate): reply possible -0.062 +-0.018, no reply possible +0.003 +-0.075, passing +0.034 +-0.038.
+Passing against the usual move from the same deal: +0.115 +-0.046. Fits P: plays are underrated
+when the opponent might be stuck. Rerun on the `hidden-forced` nets to confirm.
