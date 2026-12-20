@@ -4,7 +4,7 @@ import { readFileSync } from 'fs';
 import assert from 'assert/strict';
 import { MoveTable, kPASS, kUs, handSize, azTransition } from './engine.js';
 import { Search } from './mcts.js';
-import { moveLabel, probOfReply, requestForPly } from './replay.js';
+import { cardCounts, moveLabel, probOfReply, requestForPly } from './replay.js';
 
 const tbl = new MoveTable(JSON.parse(readFileSync(new URL('./az_moves.json', import.meta.url), 'utf8')));
 let seed = 7;
@@ -77,4 +77,12 @@ const req = requestForPly({
 }, 100);
 assert.deepEqual(req.hand, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1]);
 assert.deepEqual([req.oppCount, req.myPts, req.oppPts], [1, 10, 20]);
+
+// Card counts: hand + played + unseen is the whole deck, from the mover's side only.
+const seen = cardCounts({
+  who: 'cpu', cpuHand: [{ number: 3, suit: '0' }, { number: 1, suit: '0' }], playerHand: [{ number: 2, suit: '0' }],
+  discard: [2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0], lastMove: 0, history: [], playerPts: 0, cpuPts: 0,
+});
+assert.deepEqual(seen.map((c) => c.hand + c.played + c.unseen), tbl.maxDeck);
+assert.deepEqual([seen[0].unseen, seen[11].unseen, seen[12].unseen], [1, 1, 1]);
 console.log('web replay: ALL PASS');

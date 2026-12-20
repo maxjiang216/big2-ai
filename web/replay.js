@@ -64,6 +64,17 @@ export function requestForPly(ply, sims) {
   };
 }
 
+const DECK = [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 3, 1];   // cards of each rank
+
+/**
+ * What the player to move can work out about each rank: how many are in their
+ * own hand, already played, or unseen (with the opponent or not dealt).
+ */
+export function cardCounts(ply) {
+  const { hand, discard } = requestForPly(ply, 0);
+  return DECK.map((n, r) => ({ rank: RANKS[r], hand: hand[r], played: discard[r], unseen: n - hand[r] - discard[r] }));
+}
+
 const pct = (p) => {
   const x = 100 * p;
   return x > 0 && x < 1 ? '<1%' : `${Math.round(x)}%`;
@@ -203,6 +214,20 @@ export function createReplay({ Big2, makeCardEl, saveVerdict = null }) {
       handRow(`CPU: ${ply.cpuHand.length} cards`, ply.cpuHand, cpu ? ply.played : [], blind() && !cpu),
       trick,
       handRow(`You: ${ply.playerHand.length} cards`, ply.playerHand, cpu ? [] : ply.played, blind() && cpu));
+  }
+
+  function countsView(ply) {
+    const rows = cardCounts(ply);
+    const line = (title, key) => h('tr', '', h('th', '', title),
+      ...rows.map((c) => h('td', c[key] ? '' : 'none', String(c[key]))));
+    const out = rows.reduce((t, c) => t + c.unseen, 0);
+    const opp = (ply.who === 'cpu' ? ply.playerHand : ply.cpuHand).length;
+    const table = h('table', 'replay-counts',
+      h('thead', '', h('tr', '', h('th', '', ''), ...rows.map((c) => h('th', '', c.rank)))),
+      h('tbody', '', line('Played', 'played'), line('Not seen yet', 'unseen')));
+    return h('section', 'replay-counts-box',
+      h('div', 'replay-label', `Cards, as ${ply.who === 'cpu' ? 'the CPU sees them' : 'you see them'}: ${out} not seen, ${opp} of them in the other hand`),
+      table);
   }
 
   function moveList() {
@@ -415,7 +440,7 @@ export function createReplay({ Big2, makeCardEl, saveVerdict = null }) {
         button('Save as file', 'btn btn-gray', download, blind()),
         ...(review ? [] : [button('Close', 'btn btn-green', close)])),
       h('div', 'replay-body',
-        h('div', 'replay-main', boardView(ply),
+        h('div', 'replay-main', boardView(ply), countsView(ply),
           ...(saveVerdict && ply.who === 'cpu' ? [verdictView(ply)] : []),
           ...(blind() ? [] : [thinkingView(ply)])),
         moveList()));

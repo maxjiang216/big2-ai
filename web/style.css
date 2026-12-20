@@ -638,3 +638,10 @@ nav span { color: #9ca3af; }
 }
 .replay-note::placeholder { color: #9ca3af; }
 #review-status { padding: 24px; }
+
+/* Cards played and unseen, by rank */
+.replay-counts-box { overflow-x: auto; }
+.replay-counts { border-collapse: collapse; margin-top: 6px; font-variant-numeric: tabular-nums; }
+.replay-counts th, .replay-counts td { padding: 4px 9px; text-align: center; border: 1px solid #374151; }
+.replay-counts tbody th { text-align: left; font-weight: 500; white-space: nowrap; }
+.replay-counts .none { color: #6b7280; }
