@@ -101,6 +101,7 @@ tee_log() { tee -a "$LOG_FILE"; }
 PLAYER_DATA="data/az_player_gen%d.parquet"
 OPP_DATA="data/az_opp_gen%d.parquet"
 GAMES_DATA="data/az_games_gen%d.parquet"
+STATS_DATA="data/az_stats_gen%d.parquet"
 MODEL="models/az_seq_gen%d.pt"
 SERIES_V="data/series_v_gen%d.csv"
 EVAL_OUTCOMES="data/eval_outcomes_gen%d.csv"
@@ -202,8 +203,14 @@ for GEN in $(seq "$START" "$END"); do
         --seed "$((SEED + GEN))" \
         --model models/az_seq.pt $SP_SERIES \
         --player-out "$PD" --opp-out "$OD" --games-out "$GD" \
+        --stats-out "$(pf "$STATS_DATA" "$GEN")" \
         2>&1 | grep -E 'samples:|device=|series objective' | tee_log
-    echo "      self-play time: $(( $(date +%s) - T0 ))s" | tee_log
+    SP_TIME=$(( $(date +%s) - T0 ))
+    echo "      self-play time: ${SP_TIME}s" | tee_log
+    # What the champion did and believed in those games. Never blocks training.
+    { uv run python -m nn.selfplay_report --stats "$(pf "$STATS_DATA" "$GEN")" \
+        --player "$PD" --games "$GD" --gen "$GEN" --seconds "$SP_TIME" \
+        --append logs/az_metrics.jsonl 2>&1 || echo "  (self-play report failed)"; } | tee_log
 
     # ── 2. Train (mixed over the last MIX_GENS gens) ─────────────────────────
     echo "  [2/4] Train gen$GEN ($EPOCHS epochs, mix=$MIX_GENS)..." | tee_log

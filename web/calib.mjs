@@ -1,7 +1,7 @@
 // How well does the net predict its opponent's moves, and its own win chance?
 // Plays shipped-CPU games vs <opp> and logs, for every turn of <opp>, what the
 // CPU's behaviour head predicted from the CPU's seat (no peeking at the hand).
-//   node calib.mjs <self|greedy|random> <games> <seed0>     -> "CAL {json}" lines
+//   [MODEL=x.onnx] node calib.mjs <self|greedy|random> <games> <seed0>  -> "CAL {json}" lines
 // Summarise with calib_summary.py.
 import { readFileSync } from 'fs';
 import ort from 'onnxruntime-node';
@@ -13,7 +13,7 @@ if (!['self', 'greedy', 'random'].includes(oppName)) throw new Error(`unknown op
 const GAMES = +gamesArg, SEED0 = +seedArg, SIMS = 100;
 const read = (f) => JSON.parse(readFileSync(new URL(f, import.meta.url), 'utf8'));
 const tbl = new MoveTable(read('./az_moves.json')), series = read('./series_v_gen5.json');
-const session = await ort.InferenceSession.create(new URL('./model.onnx', import.meta.url).pathname,
+const session = await ort.InferenceSession.create(process.env.MODEL ?? new URL('./model.onnx', import.meta.url).pathname,
   { intraOpNumThreads: 1, interOpNumThreads: 1 });
 
 async function net(hand, discard, oppSize, weMove, tokenList) {

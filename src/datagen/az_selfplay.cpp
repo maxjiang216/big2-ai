@@ -16,11 +16,12 @@
 //   * PLAYER policy (visit distribution): real decisions only.
 //   * PLAYER value: real decisions AND opp-1 oracle positions (the move is
 //     pinned but the leaf VALUE is still used); recorded as a value-only player
-//     sample (empty visit list -> no policy gradient). Excluded at insta-win /
-//     forced-win (value resolved without an NN value query) and forced-pass.
-//   * OPP behavior + value: every position except the mover's forced-pass or
-//     hand-emptying insta-win (the observer can't tell forced-win / opp-1
-//     positions from public info, so it must model them).
+//     sample (empty visit list -> no policy gradient). Proven-win leads likewise:
+//     the search proves wins only at its root and asks the net inside the tree.
+//     Excluded at insta-win and forced-pass, which the search resolves itself.
+//   * OPP behavior + value: every position the observer cannot resolve from public
+//     info, INCLUDING the mover's forced passes and hand-emptying plays (it can't
+//     see that they were forced). Only a publicly single-choice turn is skipped.
 // Both value targets are backfilled from the game outcome: under the series
 // objective the target is V(resulting series state) (series_value_after_win);
 // without a series table it is the legacy 1/0 game win/loss. At real decisions
@@ -112,7 +113,7 @@ static void run_random_selfplay(int total_games, unsigned seed,
       history.push_back(m);
     }
     if (game.is_over()) {
-      const int lc = backfill_values(game, pts, series, pf, of, ps, os);
+      const int lc = backfill_values(game, g, pts, series, pf, of, ps, os);
       gs.push_back({g, first_player, game.get_winner(), pts[0], pts[1], lc,
                     std::move(history)});
     }
@@ -163,13 +164,15 @@ static void run_classic_selfplay(const std::string &policy, double param,
         record_opp_sample(game, mover, played, g, turn, hidx, os);
         ++turn;
       } else if (t == POS_FORCED_WIN) {
+        record_player_sample(game, mover, {}, g, turn, hidx, ps);  // value-only
         record_opp_sample(game, mover, played, g, turn, hidx, os);
         ++turn;
+      } else {  // POS_INSTA_WIN / POS_FORCED_PASS: hidden from the observer
+        record_hidden_forced(game, mover, played, g, turn, hidx, os);
       }
-      // POS_INSTA_WIN / POS_FORCED_PASS: no NN head queried -> no sample.
       history.push_back(played);
     }
-    const int lc = backfill_values(rec.game(), pts, series, pf, of, ps, os);
+    const int lc = backfill_values(rec.game(), g, pts, series, pf, of, ps, os);
     const int first_player = rec.turns().empty() ? 0 : rec.turns().front().current_player;
     gs.push_back({g, first_player, rec.game().get_winner(), pts[0], pts[1], lc,
                   std::move(history)});
@@ -278,6 +281,7 @@ static void run_search_selfplay(NNEvaluator &nn, int total_games, int slots_n,
                                 int sims, unsigned seed,
                                 const SeriesTable *series, float natural_frac,
                                 bool no_explore,
+                                std::vector<EdgeStat> *stats,  // null = don't collect
                                 std::vector<PlayerSample> &ps,
                                 std::vector<OppSample> &os,
                                 std::vector<GameRow> &gs) {
@@ -299,6 +303,7 @@ static void run_search_selfplay(NNEvaluator &nn, int total_games, int slots_n,
   std::vector<std::vector<PlayerSample>> wps(n_threads);  // per-worker samples
   std::vector<std::vector<OppSample>> wos(n_threads);
   std::vector<std::vector<GameRow>> wgs(n_threads);  // per-worker game rows
+  std::vector<std::vector<EdgeStat>> wst(n_threads);  // per-worker search stats
 
   std::mutex mtx;  // guards queue_; co-checked with active_slots / active_workers
   std::condition_variable cv_infer;
@@ -393,6 +398,18 @@ static void run_search_selfplay(NNEvaluator &nn, int total_games, int slots_n,
       } else {
         m = sample_from_visits(*dist, s.rng);
       }
+      const az_search::Node *root = tr.root_node();
+      if (stats && !root->terminal && root->forced_win_move == -1) {
+        for (const auto &e : root->edges) {
+          const bool seen = e.child && e.child->N > 0;
+          wst[wid].push_back({s.game_id, (int)s.history.size(), s.mover,
+                              az_search::hand_size(root->st.our_hand), root->st.opp_size,
+                              root->st.last_move == kPASS, root->nn_value, root->value,
+                              e.move_id, e.prior, seen ? (int)e.child->N : 0,
+                              seen ? e.child->value : std::nanf(""),
+                              e.fused_pass, e.move_id == m});
+        }
+      }
       record_decision(s.game, s.mover, m, *dist, s.game_id, s.turn++,
                       (int)s.history.size(), lps, los);
       s.game.apply_move(m);  // trees persist; next setup_decision re-roots
@@ -403,7 +420,7 @@ static void run_search_selfplay(NNEvaluator &nn, int total_games, int slots_n,
     auto finalize_game = [&](Slot &s) {
       if (s.game.is_over()) {
         const int lc =
-            backfill_values(s.game, s.pts, series, s.p_from, s.o_from, lps, los);
+            backfill_values(s.game, s.game_id, s.pts, series, s.p_from, s.o_from, lps, los);
         lgs.push_back({s.game_id, s.first_player, s.game.get_winner(), s.pts[0],
                        s.pts[1], lc, s.history});
       }
@@ -544,6 +561,7 @@ static void run_search_selfplay(NNEvaluator &nn, int total_games, int slots_n,
     ps.insert(ps.end(), wps[w].begin(), wps[w].end());
     os.insert(os.end(), wos[w].begin(), wos[w].end());
     gs.insert(gs.end(), wgs[w].begin(), wgs[w].end());
+    if (stats) stats->insert(stats->end(), wst[w].begin(), wst[w].end());
   }
 }
 
@@ -561,6 +579,8 @@ int main(int argc, char **argv) {
   const std::string player_out = arg(argc, argv, "--player-out", "data/az_player.parquet");
   const std::string opp_out = arg(argc, argv, "--opp-out", "data/az_opp.parquet");
   const std::string games_out = arg(argc, argv, "--games-out", "data/az_games.parquet");
+  // Per-decision search statistics (NN self-play only). Empty = not collected.
+  const std::string stats_out = arg(argc, argv, "--stats-out", "");
   const std::string model = arg(argc, argv, "--model", "");
   bool use_kv_cache = true;  // --no-kv-cache: full-recompute debug/correctness mode
   bool no_explore = false;  // --no-explore: argmax moves + deterministic opp rep
@@ -606,6 +626,7 @@ int main(int argc, char **argv) {
   std::vector<PlayerSample> ps;
   std::vector<OppSample> os;
   std::vector<GameRow> gs;
+  std::vector<EdgeStat> stats;
 
   const bool gen0 = model.empty();
   if (gen0 && !teacher.empty()) {
@@ -620,7 +641,7 @@ int main(int argc, char **argv) {
                 games, sims, slots, device_str.c_str(), use_kv_cache ? "on" : "off");
     NNEvaluator nn(model, device, /*max_slots=*/slots, use_kv_cache);
     run_search_selfplay(nn, games, slots, sims, seed, series, natural_frac,
-                        no_explore, ps, os, gs);
+                        no_explore, stats_out.empty() ? nullptr : &stats, ps, os, gs);
   }
 
   std::printf("[az_selfplay] samples: player=%zu opp=%zu games=%zu -> %s, %s, %s\n",
@@ -629,5 +650,6 @@ int main(int argc, char **argv) {
   write_player_parquet(player_out, ps);
   write_opp_parquet(opp_out, os);
   write_games_parquet(games_out, gs);
+  if (!stats_out.empty()) write_stats_parquet(stats_out, stats);
   return 0;
 }

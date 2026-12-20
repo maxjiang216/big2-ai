@@ -246,11 +246,15 @@ int main(int argc, char **argv) {
                                        s.seq_turn, hidx, s.seq_os);
       ++s.seq_turn;
     } else if (t == az_seq_record::POS_FORCED_WIN) {
+      az_seq_record::record_player_sample(s.game, mover, {}, s.game_id, s.seq_turn,
+                                          hidx, s.seq_ps);  // value-only
       az_seq_record::record_opp_sample(s.game, mover, played, s.game_id,
                                        s.seq_turn, hidx, s.seq_os);  // observer learns loss
       ++s.seq_turn;
+    } else {  // POS_INSTA_WIN / POS_FORCED_PASS: hidden from the observer
+      az_seq_record::record_hidden_forced(s.game, mover, played, s.game_id,
+                                          s.seq_turn, hidx, s.seq_os);
     }
-    // POS_INSTA_WIN / POS_FORCED_PASS: no NN head queried -> no seq sample.
   };
 
   auto finalize_game = [&](Slot &s) {
@@ -261,8 +265,8 @@ int main(int argc, char **argv) {
       smp.loser_cards = loser_cards;
     }
     if (distill)  // backfill seq value/margin targets from the outcome
-      az_seq_record::backfill_values(s.game, s.pts, seq_series, 0, 0, s.seq_ps,
-                                     s.seq_os);
+      az_seq_record::backfill_values(s.game, s.game_id, s.pts, seq_series, 0, 0,
+                                     s.seq_ps, s.seq_os);
     {
       std::lock_guard<std::mutex> lk(samples_mu);
       for (auto &smp : s.samples) all_samples.push_back(std::move(smp));

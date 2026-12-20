@@ -246,6 +246,18 @@ class SeqData:
             assert (16 - own_played == d["usz"]).all(), f"{name}: our_size replay"
             assert (16 - opp_played == d["osz"]).all(), f"{name}: opp_size replay"
             assert (d["hist"] <= self.glen.numpy()[d["grow"]]).all()
+            # Every row of a game must carry that game's own result: the same
+            # winner-side value throughout, and exactly 1 for win/loss targets.
+            won = d["owner"] == self.winner.numpy()[d["grow"]]
+            v = np.where(won, d["value"], 1.0 - d["value"])
+            lo, hi = np.full(self.G, np.inf), np.full(self.G, -np.inf)
+            np.minimum.at(lo, d["grow"], v)
+            np.maximum.at(hi, d["grow"], v)
+            seen = hi >= lo
+            assert (hi[seen] - lo[seen] < 1e-4).all(), f"{name}: mixed game results"
+            if np.isin(d["value"], (0.0, 1.0)).all():
+                assert won[d["value"] == 1.0].all(), f"{name}: value != winner"
+                assert not won[d["value"] == 0.0].any(), f"{name}: value != winner"
 
     def _sort_and_index(self) -> None:
         """Sort samples by game row and build per-game CSR offsets, so a batch

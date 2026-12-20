@@ -486,6 +486,8 @@ AZ_SELFPLAY_OBJS := $(CORE_OBJS) \
                     $(TYPED_SEARCH_OBJS) \
                     $(AZ_SEARCH_OBJS) \
                     $(AZ_II_OBJS) \
+                    $(AZ_PIMC_OBJS) \
+                    $(AZ_PI_OBJS) \
                     $(BUILD_DIR)/src/datagen/az_selfplay.o
 
 $(BIN_DIR)/az_selfplay: $(AZ_SELFPLAY_OBJS)
