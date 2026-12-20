@@ -88,3 +88,17 @@ Write `worklog/PERF-AUDIT-REPORT.md`:
 4. Ideas that change the experiment, with the test each one needs.
 5. What you tried without gain, and what you did not look at.
 6. The exact commands to repeat the main measurements.
+
+**Show your proof in the report.** The reader will act on it without repeating your measurements, so
+each change needs:
+
+- the exact old and new commands, the commit or patch section they were built from, and the seeds;
+- every individual timing in run order, not only averages, with the GPU and CPU load at the time;
+- for *identical* or *equivalent* claims: what was compared, over how many games or rows, how many
+  differed, and how much two unchanged runs differ by the same comparison;
+- one check that the comparison can fail: break something on purpose and show that it is noticed;
+- what you did to try to disprove the gain, and anything still uncertain.
+
+Copy the key output into the report and put the logs and comparison scripts in
+`worklog/results/perf-audit-2026-12/` (small text files only), because `/tmp` gets cleared. This
+folder is a third allowed place to write. Mark anything without this proof as *unproven*.
