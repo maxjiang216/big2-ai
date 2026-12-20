@@ -1,0 +1,45 @@
+   other job: bin/eval_az_match --model-a models/hf_full.pt --model-b
+zf1-1        wall  114.9 s  cpu  174.1 s  rss  2841 MB  A wins 1502 / 3000 = 0.501  (Wilson 95% CI [0.483, 0.519])  [1m 52s]
+   other job: bin/eval_az_match --model-a models/hf_full.pt --model-b
+zf0-1        wall  164.6 s  cpu  222.9 s  rss  2758 MB  A wins 1502 / 3000 = 0.501  (Wilson 95% CI [0.483, 0.519])  [2m 41s]
+   other job: /home/max/projects/big2-ai/.venv/bin/python3 -m nn.train_az_seq --batch-games
+zf1h-1       wall  187.8 s  cpu  248.0 s  rss  3124 MB  A wins 1502 / 3000 = 0.501  (Wilson 95% CI [0.483, 0.519])  [3m 4s]
+   other job: bin/az_selfplay --games 10000 --sims
+zf0h-1       wall  223.0 s  cpu  283.9 s  rss  3011 MB  A wins 1502 / 3000 = 0.501  (Wilson 95% CI [0.483, 0.519])  [3m 39s]
+   other job: bin/az_selfplay --games 10000 --sims
+zf0hs-1      wall  218.0 s  cpu  277.2 s  rss  3019 MB  A wins 1502 / 3000 = 0.501  (Wilson 95% CI [0.483, 0.519])  [3m 35s]
+   other job: /home/max/projects/big2-ai/.venv/bin/python3 -m nn.train_az_ii --data
+zf1-2        wall  137.3 s  cpu  196.9 s  rss  2844 MB  A wins 1502 / 3000 = 0.501  (Wilson 95% CI [0.483, 0.519])  [2m 14s]
+   other job: bin/eval_az_series --model-a models/clean_ii.ts.pt --model-b
+zf0-2        wall  116.7 s  cpu  175.4 s  rss  2772 MB  A wins 1502 / 3000 = 0.501  (Wilson 95% CI [0.483, 0.519])  [1m 53s]
+   other job: bin/eval_az_series --model-a models/clean_ii.ts.pt --model-b
+zf1h-2       wall  107.5 s  cpu  168.5 s  rss  3123 MB  A wins 1502 / 3000 = 0.501  (Wilson 95% CI [0.483, 0.519])  [1m 44s]
+   other job: bin/eval_az_series --model-a models/clean_ii.ts.pt --model-b
+zf0h-2       wall  110.7 s  cpu  169.6 s  rss  3018 MB  A wins 1502 / 3000 = 0.501  (Wilson 95% CI [0.483, 0.519])  [1m 47s]
+   other job: bin/eval_az_series --model-a models/clean_ii.ts.pt --model-b
+zf0hs-2      wall  116.2 s  cpu  176.3 s  rss  3016 MB  A wins 1502 / 3000 = 0.501  (Wilson 95% CI [0.483, 0.519])  [1m 53s]
+   other job: bin/eval_az_series --model-a models/clean_ii.ts.pt --model-b
+zf1-3        wall  114.5 s  cpu  172.3 s  rss  2834 MB  A wins 1502 / 3000 = 0.501  (Wilson 95% CI [0.483, 0.519])  [1m 51s]
+   other job: bin/eval_az_series --model-a models/clean_ii.ts.pt --model-b
+zf0-3        wall  110.5 s  cpu  171.2 s  rss  2768 MB  A wins 1502 / 3000 = 0.501  (Wilson 95% CI [0.483, 0.519])  [1m 47s]
+   other job: bin/eval_az_series --model-a models/clean_ii.ts.pt --model-b
+zf1h-3       wall   91.0 s  cpu  149.3 s  rss  3106 MB  A wins 1502 / 3000 = 0.501  (Wilson 95% CI [0.483, 0.519])  [1m 28s]
+   other job: bin/eval_az_series --model-a models/clean_ii.ts.pt --model-b
+zf0h-3       wall  102.3 s  cpu  164.0 s  rss  3024 MB  A wins 1502 / 3000 = 0.501  (Wilson 95% CI [0.483, 0.519])  [1m 39s]
+   other job: bin/eval_az_series --model-a models/clean_ii.ts.pt --model-b
+zf0hs-3      wall  123.8 s  cpu  181.8 s  rss  3025 MB  A wins 1502 / 3000 = 0.501  (Wilson 95% CI [0.483, 0.519])  [2m 1s]
+zf0-1.txt games identical 3000/3000  result identical 3000
+zf0-2.txt games identical 3000/3000  result identical 3000
+zf0-3.txt games identical 3000/3000  result identical 3000
+zf0h-1.txt games identical 2947/3000  result identical 2994
+zf0h-2.txt games identical 2947/3000  result identical 2994
+zf0h-3.txt games identical 2947/3000  result identical 2994
+zf0hs-1.txt games identical 2950/3000  result identical 2994
+zf0hs-2.txt games identical 2950/3000  result identical 2994
+zf0hs-3.txt games identical 2950/3000  result identical 2994
+zf1-1.txt games identical 3000/3000  result identical 3000
+zf1-2.txt games identical 3000/3000  result identical 3000
+zf1-3.txt games identical 3000/3000  result identical 3000
+zf1h-1.txt games identical 2947/3000  result identical 2994
+zf1h-2.txt games identical 2947/3000  result identical 2994
+zf1h-3.txt games identical 2947/3000  result identical 2994

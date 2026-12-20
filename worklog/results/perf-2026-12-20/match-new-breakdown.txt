@@ -1,0 +1,14 @@
+PROF cpu: az_definitive_move         0.05 s  calls     37553  rows/call      0.0  us/call       1.3
+PROF cpu: advance slots (all)       25.18 s  calls      5382  rows/call      0.0  us/call    4678.5
+PROF TOTAL games loop              134.03 s  calls         1  rows/call      0.0  us/call 134025685.5
+PROF nn leaf batch-of-1 calls        2.72 s  calls       578  rows/call      1.0  us/call    4698.2
+PROF   prefix tokens in batch        0.00 s  calls     10462  rows/call   2885.0  us/call       0.0
+PROF   longest prefix in batch       0.00 s  calls     10462  rows/call     18.9  us/call       0.0
+PROF   path tokens in batch          0.00 s  calls     10462  rows/call   2711.9  us/call       0.0
+PROF   longest path in batch         0.00 s  calls     10462  rows/call     13.0  us/call       0.0
+PROF nn leaf unpack (cpu)            3.66 s  calls     10462  rows/call    467.8  us/call     349.7
+PROF nn leaf download               47.69 s  calls     10462  rows/call    467.8  us/call    4558.3
+PROF nn leaf forward                47.18 s  calls     10462  rows/call    467.8  us/call    4509.5
+PROF nn leaf upload+kv gather        5.19 s  calls     10462  rows/call    467.8  us/call     496.5
+PROF nn leaf features (cpu)          2.20 s  calls     10462  rows/call    467.8  us/call     209.9
+PROF nn prefix encode               14.23 s  calls      6444  rows/call      5.3  us/call    2208.0
