@@ -13,6 +13,17 @@
 //     search.finalize();           // eval-free forced-WIN proof
 //     const move = search.bestMove();
 //
+// Depth 2 (cfg.depth2): port of the C++ depth2 + blocks + broad search, as the climb
+// runs it. Drive it with wantsMore / selectLooks / applyLooks (see runSearch in
+// worker.js); selectLooks can ask for several positions at once.
+//   phase 1: every root move against every reply (minus the least likely 1%), a move
+//            paused while even winning all its unchecked replies could not beat the
+//            best finished move. Always completed, even past the budget.
+//   phase 2: the rest of the budget by breadth: the top 4, later top 2, finished root
+//            moves take turns; below them the likeliest replies, and all our likely
+//            answers to a position at once, deeper only into the best answer.
+//   The move is the finished root move with the best value.
+//
 // v1 OMISSIONS vs C++ (endgame strength refinements; core search identical):
 //   - opp1 in-tree tablebase (opp1_series_move): series-shed line, skipped.
 //   - forced_expand_root NN-valued extension: needs synchronous eval inside the
@@ -40,6 +51,9 @@ function newNode(st) {
   return {
     st, expanded: false, terminal: false, forcedWinMove: -1,
     nnValue: 0.5, value: 0.5, N: 0, edges: [], groups: [],
+    replies: null,      // depth2, opponent nodes below the root: every reply, unmerged
+    noReplies: false,   // depth2: opponent node expanded without keeping its replies
+    opened: false,      // depth2 phase 2: our likely moves here were asked for at once
   };
 }
 
@@ -59,6 +73,17 @@ export class Search {
     // terminals are P(win the series). With this set, net outputs are converted
     // to the series scale so the two can be compared. Off = the old mixed scale.
     this.convertNet = cfg.convertNet ?? false;
+    // Depth 2 (C++ depth2 + blocks + broad) and its settings.
+    this.depth2 = cfg.depth2 ?? false;
+    this.skipReplies = cfg.skipReplies ?? 0.01;
+    this.skipMoves = cfg.skipMoves ?? 0.05;
+    this.replyGroup = cfg.replyGroup ?? 8;
+    this.blockMin = cfg.blockMin ?? 1;
+    this.tau = cfg.tau ?? 0.0455;
+    this.looks = 0;            // net positions asked for (or steps without any)
+    this.phase1Looks = -1;     // looks when phase 2 began
+    this.contenderLooks = [];  // per root edge: phase-2 looks
+    this.batch = [];           // nodes awaiting applyLooks, children of path's end
     this.history = history.slice();   // game move ids up to (excl.) the root
     this.path = [];
     this.pathTokens = [];
@@ -143,21 +168,40 @@ export class Search {
     this.buildGroups(n);
   }
 
-  expandOpp(n, qa, behavior) {
+  expandOpp(n, qa, behavior, keepReplies = true) {
     const tbl = this.tbl;
     const poss = tbl.computePossibleMoves(n.st.ourHand, n.st.discard, n.st.oppSize,
                                           n.st.lastMove, false);
     // Behavior priors (masked softmax over the opp head logits of the plausible set).
+    // Training counts each output once, so moves sharing one split its probability.
+    const sharing = new Map();
+    for (const m of poss) { const k = tbl.moves[m].oppHead; sharing.set(k, (sharing.get(k) ?? 0) + 1); }
     let maxl = -1e30;
     for (const m of poss) maxl = Math.max(maxl, behavior[tbl.moves[m].oppHead]);
     let sum = 0;
     const probs = [];
-    for (const m of poss) { const e = Math.exp(behavior[tbl.moves[m].oppHead] - maxl); probs.push(e); sum += e; }
+    for (const m of poss) {
+      const k = tbl.moves[m].oppHead;
+      const e = Math.exp(behavior[k] - maxl) / sharing.get(k);
+      probs.push(e); sum += e;
+    }
     if (sum > 0) for (let i = 0; i < probs.length; ++i) probs[i] /= sum;
+    // Spending their last card wins them the game: no estimate needed.
+    const moveValue = (m) => (tbl.moves[m].total === n.st.oppSize
+      ? this.lossValue(n.st) : qa[tbl.moves[m].oppHead]);
+
+    if (this.depth2 && keepReplies)
+      n.replies = poss.map((m, i) => ({ moveId: m, prior: probs[i], moveValue: moveValue(m) }));
+    if (n.noReplies) {   // looked at before: only the replies were missing
+      n.noReplies = false;
+      this.unmerge(n);
+      return;
+    }
+    n.noReplies = this.depth2 && !keepReplies;
 
     // Collapse response-equivalent classes; one edge per class with summed prob.
     // Play-time (training=false): representative = max-probability member.
-    const classes = groupOppMoves(tbl, n.st.ourHand, poss, probs);
+    const classes = groupOppMoves(tbl, n.st.ourHand, poss, probs, n.st.oppSize);
     for (const c of classes) {
       if (c.moves.length === 0) continue;
       let psum = 0; for (const p of c.probs) psum += p;
@@ -171,7 +215,7 @@ export class Search {
     // Control-variate leaf value: prior-weighted mean of per-move q_a baselines.
     let v = 0;
     for (const e of n.edges) {
-      e.moveValue = qa[tbl.moves[e.moveId].oppHead];
+      e.moveValue = moveValue(e.moveId);
       v += e.prior * e.moveValue;
     }
     n.nnValue = n.value = n.edges.length === 0 ? 0.5 : v;
@@ -279,34 +323,53 @@ export class Search {
     return c;
   }
 
+  // Net input for node n reached by `path` (move ids from the root).
+  features(n, path) {
+    const st = n.st;
+    return {
+      ourHand: st.ourHand,
+      oppMax: this.tbl.oppMaxCounts(st.ourHand, st.discard),
+      oppSize: st.oppSize,
+      ourSize: handSize(st.ourHand),
+      ownerToMove: st.side === kUs,
+      // A single-game net always sees 49-49, where a win is the series; the real
+      // score enters when its value is converted (expand).
+      myPts: this.convertNet ? kSeriesTarget - 1 : st.myPts | 0,
+      oppPts: this.convertNet ? kSeriesTarget - 1 : st.oppPts | 0,
+      pathTokens: path.slice(),
+      tokens: this.history.concat(path), // full move-id sequence
+    };
+  }
+
   // Returns { needsEval:true, feat } or null (terminal / backed-up, no eval).
   selectLeaf() {
     this.path = [];
     this.pathTokens = [];
+    ++this.looks;
+    let forcedReply = -1;
     let cur = this.root;
     for (;;) {
       this.path.push(cur);
       if (cur.terminal) { this.backup(); return null; }
       if (!cur.expanded) {
         this.pending = cur;
-        const st = cur.st;
-        return {
-          needsEval: true,
-          feat: {
-            ourHand: st.ourHand,
-            oppMax: this.tbl.oppMaxCounts(st.ourHand, st.discard),
-            oppSize: st.oppSize,
-            ourSize: handSize(st.ourHand),
-            ownerToMove: st.side === kUs,
-            // A single-game net always sees 49-49, where a win is the series; the real
-            // score enters when its value is converted (applyEval).
-            myPts: this.convertNet ? kSeriesTarget - 1 : st.myPts | 0,
-            oppPts: this.convertNet ? kSeriesTarget - 1 : st.oppPts | 0,
-            tokens: this.history.concat(this.pathTokens), // full move-id sequence
-          },
-        };
+        return { needsEval: true, feat: this.features(cur, this.pathTokens) };
       }
-      const e = this.selectEdge(cur);
+      let e = null;
+      if (this.depth2 && cur === this.root) {
+        const r = this.nextUnchecked();
+        e = r.edge; forcedReply = r.reply;
+        if (!e) {
+          if (this.phase1Looks < 0) this.phase1Looks = this.looks - 1;
+          e = this.selectContender();
+          if (e) ++this.contenderLooks[this.root.edges.indexOf(e)];
+        }
+      } else if (forcedReply >= 0) {
+        e = cur.edges[forcedReply];
+        forcedReply = -1;
+      } else {
+        e = this.selectEdge(cur);
+      }
       if (!e) { this.backup(); return null; }
       cur = this.resolveChild(cur, e);
       this.pathTokens.push(e.moveId);
@@ -314,11 +377,209 @@ export class Search {
     }
   }
 
+  // ---- depth 2 (port of the C++ depth2 + blocks + broad search) --------------
+
+  // Split merged replies back into one edge each; the searched one keeps its subtree.
+  unmerge(n) {
+    if (n.st.side === kUs || !n.replies) return;
+    const edges = n.replies.map((r) => {
+      const old = n.edges.find((o) => o.moveId === r.moveId);
+      return { moveId: r.moveId, prior: r.prior, child: old ? old.child : null,
+               fusedPass: old ? old.fusedPass : false, moveValue: r.moveValue,
+               members: [r.moveId], memberProbs: [r.prior] };
+    });
+    edges.sort((a, b) => b.prior - a.prior);   // stable in JS, as in C++
+    n.edges = edges;
+    n.replies = null;
+    n.groups = [];
+    this.recomputeValue(n);
+  }
+
+  // Replies from this index on (sorted by probability) are too unlikely to look at.
+  skippedFrom(n) {
+    let tail = n.edges.length;
+    for (let p = 0; tail > 1; --tail) if ((p += n.edges[tail - 1].prior) > this.skipReplies) break;
+    return tail;
+  }
+
+  // Best case of an expanded opponent node: unchecked replies all count as wins.
+  replyBound(n) {
+    const win = this.winValue(n.st);
+    let v = 0, next = -1;
+    const tail = this.skippedFrom(n);
+    n.edges.forEach((e, i) => {
+      if (e.child && e.child.expanded) v += e.prior * e.child.value;
+      else if (i >= tail || this.tbl.moves[e.moveId].total === n.st.oppSize) v += e.prior * e.moveValue;
+      else { v += e.prior * win; if (next === -1) next = i; }
+    });
+    return { bestCase: v, nextReply: next };
+  }
+
+  // Every reply to this root move is checked.
+  finished(e) {
+    if (!e.child || !e.child.expanded) return false;
+    if (e.child.terminal || e.child.st.side === kUs) return true;   // a win, or a forced pass
+    return this.replyBound(e.child).nextReply === -1;
+  }
+
+  // Phase 1: the root move to look at next ({edge:null} when all are finished or
+  // paused); reply = edge index below it, -1 to look at the move itself; bar = value
+  // of the best finished move (-1: none yet).
+  nextUnchecked() {
+    let best = -1;
+    const open = [];
+    for (const e of this.root.edges) {
+      if (!e.child || !e.child.expanded) { open.push([e, { bestCase: 2, nextReply: -1 }]); continue; }
+      if (!e.child.terminal && e.child.st.side !== kUs) {
+        this.unmerge(e.child);
+        const b = this.replyBound(e.child);
+        if (b.nextReply !== -1) { open.push([e, b]); continue; }
+      }
+      best = Math.max(best, e.child.value);
+    }
+    let pick = null, reply = -1;   // likeliest move first, so that the bar is high early
+    for (const [e, b] of open)
+      if (b.bestCase > best && (!pick || e.prior > pick.prior)) { pick = e; reply = b.nextReply; }
+    return { edge: pick, reply, bar: best };
+  }
+
+  // Phase 2: the four best finished moves share the first half of what is left of
+  // the budget, the best two the second half. Priors play no part.
+  selectContender() {
+    let top = this.root.edges.filter((e) => this.finished(e) && !e.child.terminal);
+    if (top.length === 0) return null;
+    top.sort((a, b) => b.child.value - a.child.value);
+    const late = 2 * this.looks > this.sims + this.phase1Looks;
+    top = top.slice(0, late ? 2 : 4);
+    while (this.contenderLooks.length < this.root.edges.length) this.contenderLooks.push(0);
+    const idx = (e) => this.root.edges.indexOf(e);
+    return top.reduce((a, b) => (this.contenderLooks[idx(b)] < this.contenderLooks[idx(a)] ? b : a));
+  }
+
+  // False once `looks` are enough. Depth 2 always completes its first phase.
+  wantsMore(looks) {
+    if (looks < this.sims) return true;
+    if (!this.depth2 || this.root.terminal || this.phase1Looks >= 0) return false;
+    if (!this.root.expanded) return true;
+    return this.nextUnchecked().edge !== null;
+  }
+
+  // Add child of the path's end to the batch unless the game is over there.
+  ask(e, out) {
+    const c = this.resolveChild(this.path[this.path.length - 1], e);
+    if (c.expanded && !c.noReplies) return;
+    const path = this.pathTokens.concat(e.fusedPass ? [e.moveId, kPASS] : [e.moveId]);
+    out.push(this.features(c, path));
+    this.batch.push(c);
+  }
+
+  stepInto(e) {
+    this.path.push(e.child);
+    this.pathTokens.push(e.moveId);
+    if (e.fusedPass) this.pathTokens.push(kPASS);
+  }
+
+  // Edges by probability, without the least likely ones that together have at most `skip`.
+  static likelyEdges(n, skip) {
+    const es = n.edges.slice().sort((a, b) => b.prior - a.prior);
+    for (let p = 0; es.length > 1; es.pop()) if ((p += es[es.length - 1].prior) > skip) break;
+    return es;
+  }
+
+  // One phase-2 step.
+  askBroad(out) {
+    const top = this.selectContender();
+    if (!top) return;
+    this.stepInto(top);
+    for (;;) {
+      const n = this.path[this.path.length - 1];
+      if (n.terminal) break;
+      let next = null;
+      if (n.st.side === kUs) {
+        if (!n.opened) {
+          n.opened = true;
+          for (const e of Search.likelyEdges(n, this.skipMoves))
+            if (!e.child || !e.child.expanded) this.ask(e, out);
+          if (out.length) break;
+        }
+        for (const e of n.edges)
+          if (e.child && e.child.expanded && (!next || e.child.value > next.child.value)) next = e;
+      } else {
+        const es = Search.likelyEdges(n, this.skipReplies)
+          .filter((e) => this.tbl.moves[e.moveId].total !== n.st.oppSize);   // value is known
+        let best = -1;
+        for (const e of es) { const w = e.prior / (edgeN(e) + 1); if (w > best) { best = w; next = e; } }
+        if (next && (!next.child || !next.child.expanded)) {
+          for (const e of es)
+            if (out.length < this.replyGroup && (!e.child || !e.child.expanded)) this.ask(e, out);
+          if (out.length) break;
+        }
+      }
+      if (!next) break;
+      this.stepInto(next);
+    }
+    this.contenderLooks[this.root.edges.indexOf(top)] += Math.max(1, out.length);
+  }
+
+  // Every position that can be asked about at once (empty: the step needed no net).
+  // Depth 2: first all root moves, then replies to one move at a time, then phase 2.
+  // Otherwise one leaf, as selectLeaf().
+  selectLooks() {
+    const out = [];
+    this.batch = [];
+    if (this.depth2 && this.root.expanded && !this.root.terminal) {
+      this.path = [this.root];
+      this.pathTokens = [];
+      for (const e of this.root.edges)
+        if (!e.child || !e.child.expanded || e.child.noReplies) this.ask(e, out);
+      if (out.length === 0) {
+        const { edge: mv, reply, bar } = this.nextUnchecked();
+        if (mv && reply >= 0) {
+          this.stepInto(mv);
+          const n = mv.child;
+          const tail = this.skippedFrom(n);
+          const win = this.winValue(n.st);
+          let expected = this.replyBound(n).bestCase;   // the bound after these looks
+          for (let i = 0; i < tail; ++i) {
+            if (expected <= bar && out.length >= this.blockMin) break;
+            const e = n.edges[i];
+            if ((e.child && e.child.expanded) || this.tbl.moves[e.moveId].total === n.st.oppSize) continue;
+            this.ask(e, out);
+            expected -= e.prior * (win - e.moveValue);
+          }
+        } else if (!mv) {
+          if (this.phase1Looks < 0) this.phase1Looks = this.looks;
+          this.askBroad(out);
+          if (out.length === 0) { ++this.looks; this.backup(); return out; }
+        }
+      }
+      if (out.length) { this.looks += out.length; return out; }
+    }
+    const req = this.selectLeaf();
+    if (req && req.needsEval) out.push(req.feat);
+    return out;
+  }
+
+  // Answers in the order selectLooks() asked.
+  applyLooks(answers) {
+    if (this.batch.length === 0) { this.applyEval(answers[0]); return; }
+    const parent = this.path[this.path.length - 1];
+    this.batch.forEach((n, i) => { this.expand(n, answers[i], parent === this.root); n.N += 1; });
+    for (const n of this.path) n.N += this.batch.length - 1;
+    this.backup();   // counts the remaining one
+    this.batch = [];
+  }
+
   recomputeValue(n) {
     if (n.terminal || !n.expanded) return;
     if (n.st.side === kUs) {
       let best = -1.0, any = false;
       for (const e of n.edges) if (e.child && e.child.expanded) { best = Math.max(best, e.child.value); any = true; }
+      if (this.depth2 && n === this.root) {   // half-checked moves do not set the value
+        let done = -1;
+        for (const e of n.edges) if (this.finished(e)) done = Math.max(done, e.child.value);
+        if (done >= 0) best = done;
+      }
       n.value = any ? best : n.nnValue;
     } else {
       if (n.edges.length === 0) { n.value = n.nnValue; return; }
@@ -333,21 +594,25 @@ export class Search {
     for (let i = this.path.length - 1; i >= 0; --i) this.recomputeValue(this.path[i]);
   }
 
-  // netEval = { value, policy:[138], behavior:[458], qa:[458] }
-  applyEval(netEval) {
-    const n = this.pending;
+  // netEval = { value, policy:[138], behavior:[458], qa:[458] }. No backup.
+  expand(n, netEval, keepReplies) {
     n.expanded = true;
     if (this.convertNet && this.seriesTable) {
       const win = this.winValue(n.st), loss = this.lossValue(n.st);
       const conv = (p) => loss + p * (win - loss);
-      netEval = { ...netEval, value: conv(netEval.value), qa: netEval.qa.map(conv) };
+      netEval = { ...netEval, value: conv(netEval.value), qa: Array.from(netEval.qa, conv) };
     }
     if (n.st.side === kUs) {
       n.nnValue = netEval.value; n.value = netEval.value;
       this.expandPlayer(n, netEval.policy);
     } else {
-      this.expandOpp(n, netEval.qa, netEval.behavior);
+      this.expandOpp(n, netEval.qa, netEval.behavior, keepReplies);
     }
+  }
+
+  applyEval(netEval) {
+    // Without depth 2 every node keeps its replies (they are only read there).
+    this.expand(this.pending, netEval, !this.depth2 || this.path.length <= 2);
     this.backup();
     this.pending = null;
   }
@@ -398,6 +663,13 @@ export class Search {
   bestMove() {
     const n = this.root;
     if (n.forcedWinMove !== -1) return n.forcedWinMove;
+    if (this.depth2) {   // the finished move with the best value
+      let top = null;
+      for (const e of n.edges)
+        if (this.finished(e) && (!top || e.child.value > top.child.value ||
+                                 (e.child.value === top.child.value && e.prior > top.prior))) top = e;
+      if (top) return top.moveId;
+    }
     let best = -1, bestN = -1, bestPrior = -1;
     for (const e of n.edges) {
       const cn = e.child ? e.child.N : 0;
@@ -467,6 +739,7 @@ export class Search {
         prior: e.prior,
         visits: edgeN(e),
         value: seen ? c.value : null,
+        checked: this.depth2 ? this.finished(e) : seen,   // depth 2: every reply looked at
         handValue: seen ? this.handChance(c, c.value) : null,
         noReply: e.fusedPass,          // opponent provably could not respond
         replies: !oppToMove ? [] : c.edges.map((r) => ({
@@ -480,8 +753,12 @@ export class Search {
         line: seen ? this.principalLine(c) : [],
       };
     }).sort((a, b) => b.visits - a.visits || b.prior - a.prior);
+    // A proven win can use a move the tree never had (e.g. the opp-1 solver pinned another).
+    if (!candidates.some((c) => c.moveId === moveId))
+      candidates.unshift({ moveId, prior: 0, visits: 0, value: null, checked: true,
+                           handValue: null, noReply: false, replies: [], line: [] });
 
-    return { moveId, reason, sims: this.sims, netValue: n.nnValue, value: n.value,
+    return { moveId, reason, sims: this.sims, depth2: this.depth2, looks: this.looks, netValue: n.nnValue, value: n.value,
              handNet: this.handChance(n, n.nnValue), handValue: this.handChance(n, n.value), candidates };
   }
 }

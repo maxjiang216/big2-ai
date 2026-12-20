@@ -252,17 +252,19 @@ export function normalizeForcedPass(tbl, s) {
 // rank (collapse aux); other combos merge consecutive ranks when OUR hand has no
 // same-combination response strictly between them.
 //   moves: int[], probs: float[] (parallel) -> [{moves:[], probs:[]}]
-export function groupOppMoves(tbl, ourHand, moves, probs) {
+// oppSize > 0: game-ending full houses / bombs form their own groups (C++ ends_game).
+export function groupOppMoves(tbl, ourHand, moves, probs, oppSize = 0) {
   const out = [];
   if (moves.length === 0) return out;
   const COMBO_BOMB = 5, COMBO_FH = 4;
 
   const infos = moves.map((mid, i) => {
-    if (mid === kPASS) return { combo: -1, rank: -1, idx: i };
+    if (mid === kPASS) return { combo: -1, rank: -1, idx: i, ends: false };
     const mv = tbl.moves[mid];
-    return { combo: mv.combo, rank: mv.rank, idx: i };
+    return { combo: mv.combo, rank: mv.rank, idx: i, ends: oppSize > 0 && mv.total === oppSize };
   });
-  infos.sort((a, b) => (a.combo !== b.combo) ? a.combo - b.combo : a.rank - b.rank);
+  infos.sort((a, b) => (a.combo !== b.combo) ? a.combo - b.combo
+    : (a.rank !== b.rank) ? a.rank - b.rank : (a.ends - b.ends));
 
   // Sorted unique ranks at which OUR hand has a same-combination response.
   const ourResponseRanks = (combo) => {
@@ -293,9 +295,9 @@ export function groupOppMoves(tbl, ourHand, moves, probs) {
     } else if (combo === COMBO_BOMB || combo === COMBO_FH) {  // per-rank groups
       let j = i;
       while (j < end) {
-        const r = infos[j].rank;
+        const r = infos[j].rank, ends = infos[j].ends;
         const g = { moves: [], probs: [] };
-        while (j < end && infos[j].rank === r) { g.moves.push(moves[infos[j].idx]); g.probs.push(probs[infos[j].idx]); ++j; }
+        while (j < end && infos[j].rank === r && infos[j].ends === ends) { g.moves.push(moves[infos[j].idx]); g.probs.push(probs[infos[j].idx]); ++j; }
         out.push(g);
       }
     } else {                                  // merge consecutive ranks
