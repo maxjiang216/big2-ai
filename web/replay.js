@@ -6,8 +6,9 @@
 // Takes the plies recorded by cardgame.js; each CPU ply carries the
 // Search.explain() summary (mcts.js) that actually produced the move.
 
-const NORMAL_SIMS = 200;   // what the game itself uses (worker.js DEFAULT_SIMS)
-const DEEP_SIMS = 1000;
+// What the game itself uses (worker.js defaults): looks, or the time, whichever runs out first.
+const NORMAL_SIMS = 1000, NORMAL_MS = 2500;
+const DEEP_SIMS = 5000, DEEP_MS = 15000;
 const ROWS = 8;          // candidate moves shown before "show all"
 
 const RANKS = ['3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K', 'A', '2'];
@@ -164,12 +165,12 @@ export function createReplay({ Big2, makeCardEl, saveVerdict = null }) {
   });
 
   // ─── Analysis on demand ─────────────────────────────────────────────────
-  async function analyse(ply, sims, label) {
+  async function analyse(ply, sims, timeMs, label) {
     stopJob();
     error = '';
     const mine = { ply, progress: 0 };
     job = mine;
-    mine.promise = Big2.selectMove(requestForPly(ply, sims), (f) => {
+    mine.promise = Big2.selectMove({ ...requestForPly(ply, sims), timeMs }, (f) => {
       const el = document.getElementById('replay-progress');
       if (job === mine && el) el.textContent = `Thinking… ${pct(f)}`;
     });
@@ -267,7 +268,7 @@ export function createReplay({ Big2, makeCardEl, saveVerdict = null }) {
       case 'only-move':  return `${who} plays ${mv}. It was the only legal option.`;
       default:
         if (info.depth2)
-          return `${who} plays ${mv}. It checked every move against every likely reply, then looked ahead ${info.looks} times in all, and picked the move with the best fully checked estimate.`;
+          return `${who} plays ${mv}. It checked every move against every likely reply, then looked ahead ${info.looks} times in all (up to ${info.sims}, or until time ran out), and picked the move with the best fully checked estimate.`;
         return `${who} plays ${mv}. It looked ahead ${info.sims} times and picked the move it examined most.`;
     }
   }
@@ -430,11 +431,11 @@ export function createReplay({ Big2, makeCardEl, saveVerdict = null }) {
     } else {
       if (!cpu && !ply.analyses.length && !forcedPass(ply))
         actions.append(button('What would the CPU play?', 'btn btn-indigo',
-          () => analyse(ply, NORMAL_SIMS, 'Normal')));
+          () => analyse(ply, NORMAL_SIMS, NORMAL_MS, 'Normal')));
       const decided = entry && entry.info.reason !== 'search';
       if (entry && !decided && !ply.analyses.some((a) => a.info.sims === DEEP_SIMS))
         actions.append(button('Think 5× longer', 'btn btn-indigo',
-          () => analyse(ply, DEEP_SIMS, '5× longer')));
+          () => analyse(ply, DEEP_SIMS, DEEP_MS, '5× longer')));
     }
     if (actions.childNodes.length) box.append(actions);
     if (error) box.append(h('p', 'replay-warn', error));

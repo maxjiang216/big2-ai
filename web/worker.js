@@ -7,7 +7,9 @@
  *   outputs: value [1,1],  policy [1,138],  behavior [1,458],  qa [1,458]
  *   sides = [oppSize/16, ourSize/16, ownerToMove?1:0, myPts/50, oppPts/50]   (49, 49 for a single-game net)
  *
- * Message in : { type:'move', reqId, hand:[13], discard:[13], oppCount, lastMove, history:[ids], sims?, depth2? }
+ * Message in : { type:'move', reqId, hand:[13], discard:[13], oppCount, lastMove, history:[ids], sims?, timeMs?, depth2? }
+ *              depth 2 stops at `sims` looks or after `timeMs`, whichever comes first, but
+ *              never before its first phase is done (every move fully checked).
  *              depth2 (default true): every move against every likely reply first, then the
  *              best fully checked move; false: the old plain search, the most-visited move.
  *              { type:'cancel', reqId }   abandon a queued or running search
@@ -25,7 +27,8 @@ ort.env.wasm.numThreads = 1;
 const MODEL_URL = new URL('./model.onnx', import.meta.url).href;
 const MOVES_URL = new URL('./az_moves.json', import.meta.url).href;
 const SERIES_URL = new URL('./series_v_gen5.json', import.meta.url).href;
-const DEFAULT_SIMS = 200;
+const DEFAULT_SIMS = 1000;
+const DEFAULT_TIME_MS = 2500;   // what a player will wait for one move
 const SEQ_CAP = 65;       // longest token sequence model.onnx accepts
 const PTS_NORM = 50.0;   // kPtsNorm / kSeriesTarget (matches the training pipeline)
 
@@ -86,15 +89,20 @@ async function chooseMove(msg) {
   };
   const sims = msg.sims || DEFAULT_SIMS;
   const depth2 = msg.depth2 ?? true;
+  const timeMs = msg.timeMs ?? DEFAULT_TIME_MS;
+  const t0 = performance.now();
   const search = new Search(tbl, root, msg.history || [], {
     sims, training: false, seriesTable, convertNet: true, depth2,
   });
   let lastReport = 0;
   for (let looks = 0; search.wantsMore(looks);) {
     if (cancelled.has(msg.reqId)) throw new Error('cancelled');
-    if (looks - lastReport >= 50) {   // the first phase can run past the budget
+    const spent = performance.now() - t0;
+    if (depth2 && search.phase1Looks >= 0 && spent > timeMs) break;   // time is up
+    if (looks - lastReport >= 50) {   // progress: looks or time, whichever is further along
       lastReport = looks;
-      self.postMessage({ type: 'progress', reqId: msg.reqId, done: looks, total: Math.max(sims, looks + 1) });
+      const f = Math.min(0.99, Math.max(looks / sims, depth2 ? spent / timeMs : 0));
+      self.postMessage({ type: 'progress', reqId: msg.reqId, done: Math.round(1000 * f), total: 1000 });
     }
     const asked = search.selectLooks();
     looks += Math.max(1, asked.length);
