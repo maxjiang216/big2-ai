@@ -28,6 +28,7 @@ const MODEL_URL = new URL('./model.onnx', import.meta.url).href;
 const MOVES_URL = new URL('./az_moves.json', import.meta.url).href;
 const SERIES_URL = new URL('./series_v_gen5.json', import.meta.url).href;
 const DEFAULT_SIMS = 500;
+const SINGLE_GAME = true;  // maximize the chance to win this hand, not the series
 const DEFAULT_TIME_MS = 2500;   // what a player will wait for one move
 const SEQ_CAP = 65;       // longest token sequence model.onnx accepts
 const PTS_NORM = 50.0;   // kPtsNorm / kSeriesTarget (matches the training pipeline)
@@ -84,15 +85,19 @@ async function chooseMove(msg) {
     oppSize: msg.oppCount,
     lastMove: msg.lastMove,
     side: kUs,
-    myPts: msg.myPts | 0,    // CPU (root player) series points
-    oppPts: msg.oppPts | 0,  // human opponent series points
+    // Single game: the net sees 49-49, as every training game was scored.
+    myPts: SINGLE_GAME ? 49 : msg.myPts | 0,    // CPU (root player) series points
+    oppPts: SINGLE_GAME ? 49 : msg.oppPts | 0,  // human opponent series points
   };
   const sims = msg.sims || DEFAULT_SIMS;
   const depth2 = msg.depth2 ?? true;
   const timeMs = msg.timeMs ?? DEFAULT_TIME_MS;
   const t0 = performance.now();
   const search = new Search(tbl, root, msg.history || [], {
-    sims, training: false, seriesTable, convertNet: true, depth2,
+    // The nets are trained on single games (the climb scores every game 49-49), so
+    // the CPU maximizes its chance to win this hand. Converting to series values
+    // assumed the hand ends with today's card counts, which overrated dumping cards.
+    sims, training: false, seriesTable: SINGLE_GAME ? null : seriesTable, convertNet: !SINGLE_GAME, depth2,
   });
   let lastReport = 0, evals = 0, netMs = 0, stop = 'looks';
   for (let looks = 0; search.wantsMore(looks);) {
@@ -121,7 +126,7 @@ async function chooseMove(msg) {
     stop: depth2 && search.phase1Looks < 0 ? 'phase 1' : stop, sims, timeMs: depth2 ? timeMs : null,
   };
   search.finalize();
-  return { ...search.explain(), timing };
+  return { ...search.explain(), timing, objective: SINGLE_GAME ? 'hand' : 'series' };
 }
 
 // Searches run strictly one at a time: an ONNX session cannot run concurrently,

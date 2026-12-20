@@ -267,8 +267,10 @@ export function createReplay({ Big2, makeCardEl, saveVerdict = null }) {
       case 'solver':     return `${who} plays ${mv}. With the opponent on 1 card, an exact endgame solver chooses the move, not the search.`;
       case 'only-move':  return `${who} plays ${mv}. It was the only legal option.`;
       default:
+        if (info.depth2 && info.objective === 'hand')
+          return `${who} plays ${mv}. It checked every move against every likely reply, then looked ahead ${info.looks} times in all (up to ${info.sims}, or until time ran out), and picked the move with the best fully checked chance to win this hand. “Ruled out”: even winning against every reply it had not checked, the move could not catch the chosen one.`;
         if (info.depth2)
-          return `${who} plays ${mv}. It checked every move against every likely reply, then looked ahead ${info.looks} times in all (up to ${info.sims}, or until time ran out), and picked the move with the best fully checked series estimate. That counts points, not only the chance to win this hand: a loss costs one point per card left, so dumping more cards can be worth a slightly lower chance to win. “Ruled out”: even winning against every reply it had not checked, the move could not catch the chosen one.`;
+          return `${who} plays ${mv}. It checked every move against every likely reply, then looked ahead ${info.looks} times in all (up to ${info.sims}, or until time ran out), and picked the move with the best fully checked series estimate. (That older version converted to series values as if the hand ended with the current card counts, which overrated dumping many cards.) “Ruled out”: even winning against every reply it had not checked, the move could not catch the chosen one.`;
         return `${who} plays ${mv}. It looked ahead ${info.sims} times and picked the move it examined most.`;
     }
   }
@@ -281,7 +283,8 @@ export function createReplay({ Big2, makeCardEl, saveVerdict = null }) {
       const c = rows.find((r) => r.moveId === id);
       if (c && !visible.includes(c)) visible = [...visible, c];
     }
-    const head = h('tr', '', ...['Move', 'First instinct', 'Times examined', 'Win this hand', 'Series']
+    const series = info.objective !== 'hand';  // older saves ranked by series value
+    const head = h('tr', '', ...['Move', 'First instinct', 'Times examined', 'Win this hand', ...(series ? ['Series'] : [])]
       .map((t) => h('th', '', t)));
     const body = h('tbody', '');
     for (const c of visible) {
@@ -296,7 +299,7 @@ export function createReplay({ Big2, makeCardEl, saveVerdict = null }) {
         h('td', 'replay-num', String(c.visits)),
         h('td', 'replay-num', c.value === null ? 'not examined'
           : info.depth2 && !c.checked ? `${handPct(c)}, ruled out` : handPct(c)),
-        h('td', 'replay-num replay-muted', c.value === null ? '' : pct(c.value))));
+        ...(series ? [h('td', 'replay-num replay-muted', c.value === null ? '' : pct(c.value))] : [])));
     }
     const wrap = h('div', 'replay-table', h('table', '', h('thead', '', head), body));
     if (rows.length > ROWS)
@@ -400,7 +403,7 @@ export function createReplay({ Big2, makeCardEl, saveVerdict = null }) {
       box.append(h('p', '', reasonText(info, cpu)));
       if (info.reason === 'search')
         box.append(h('p', 'replay-muted',
-          `Estimated chance ${cpu ? 'the CPU wins' : 'you win'} this hand: ${handPct(info, 'handNet', 'netValue')} at first glance, ${handPct(info)} after searching (series: ${pct(info.value)}).`));
+          `Estimated chance ${cpu ? 'the CPU wins' : 'you win'} this hand: ${handPct(info, 'handNet', 'netValue')} at first glance, ${handPct(info)} after searching${info.objective === 'hand' ? '' : ` (series: ${pct(info.value)})`}.`));
 
       // The plain search picks by visits, so a thinly examined move can look better.
       // (Depth 2 picks by value; a move not fully checked was ruled out.)
