@@ -267,6 +267,8 @@ export function createReplay({ Big2, makeCardEl, saveVerdict = null }) {
       case 'solver':     return `${who} plays ${mv}. With the opponent on 1 card, an exact endgame solver chooses the move, not the search.`;
       case 'only-move':  return `${who} plays ${mv}. It was the only legal option.`;
       default:
+        if (info.depth2 && info.objective === 'hand' && info.ucb)
+          return `${who} plays ${mv}. It checked every move against every likely reply, then looked ahead ${info.looks} times in all (up to ${info.sims}, or until time ran out), giving more looks to moves that were close to the best, and picked the move with the best fully checked chance to win this hand. “Not fully checked”: the move was behind by enough that the search never finished checking its replies; a move set aside early could still be picked up again later.`;
         if (info.depth2 && info.objective === 'hand')
           return `${who} plays ${mv}. It checked every move against every likely reply, then looked ahead ${info.looks} times in all (up to ${info.sims}, or until time ran out), and picked the move with the best fully checked chance to win this hand. “Ruled out”: even winning against every reply it had not checked, the move could not catch the chosen one.`;
         if (info.depth2)
@@ -298,7 +300,7 @@ export function createReplay({ Big2, makeCardEl, saveVerdict = null }) {
         h('td', 'replay-num', pct(c.prior)),
         h('td', 'replay-num', String(c.visits)),
         h('td', 'replay-num', c.value === null ? 'not examined'
-          : info.depth2 && !c.checked ? `${handPct(c)}, ruled out` : handPct(c)),
+          : info.depth2 && !c.checked ? `${handPct(c)}, ${info.ucb ? 'not fully checked' : 'ruled out'}` : handPct(c)),
         ...(series ? [h('td', 'replay-num replay-muted', c.value === null ? '' : pct(c.value))] : [])));
     }
     const wrap = h('div', 'replay-table', h('table', '', h('thead', '', head), body));

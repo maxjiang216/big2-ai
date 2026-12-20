@@ -80,6 +80,9 @@ export class Search {
     this.replyGroup = cfg.replyGroup ?? 8;
     this.blockMin = cfg.blockMin ?? 1;
     this.tau = cfg.tau ?? 0.0455;
+    // Second phase by UCB over every root move, paused ones included (C++ ucb_c):
+    // value + ucbC * sqrt(ln(T + 1) / (1 + n)). 0: turns among the top 4/2 finished moves.
+    this.ucbC = cfg.ucbC ?? 0;
     // Proven wins at every node of ours (forcedWin): how many moves they could answer
     // a proven line may contain. 0: only unbeatable moves.
     this.proofBeatable = cfg.proofBeatable ?? 1;
@@ -457,7 +460,21 @@ export class Search {
 
   // Phase 2: the four best finished moves share the first half of what is left of
   // the budget, the best two the second half. Priors play no part.
+  selectUcb(finishedOnly) {
+    while (this.contenderLooks.length < this.root.edges.length) this.contenderLooks.push(0);
+    const lg = Math.log(this.contenderLooks.reduce((a, b) => a + b, 0) + 1);
+    let pick = null, best = -1e9;
+    this.root.edges.forEach((e, i) => {
+      if (!e.child || !e.child.expanded || e.child.terminal) return;
+      if (finishedOnly && !this.finished(e)) return;
+      const u = e.child.value + this.ucbC * Math.sqrt(lg / (1 + this.contenderLooks[i]));
+      if (u > best) { best = u; pick = e; }
+    });
+    return pick;
+  }
+
   selectContender() {
+    if (this.ucbC > 0) return this.selectUcb(true);
     let top = this.root.edges.filter((e) => this.finished(e) && !e.child.terminal);
     if (top.length === 0) return null;
     top.sort((a, b) => b.child.value - a.child.value);
@@ -569,6 +586,21 @@ export class Search {
           }
         } else if (!mv) {
           if (this.phase1Looks < 0) this.phase1Looks = this.looks;
+          // UCB may pick a paused move: look at its unchecked replies first.
+          const u = this.ucbC > 0 ? this.selectUcb(false) : null;
+          if (u && !this.finished(u)) {
+            this.stepInto(u);
+            const n = u.child, tail = this.skippedFrom(n);
+            for (let i = 0; i < tail && out.length < this.replyGroup; ++i) {
+              const e = n.edges[i];
+              if ((e.child && e.child.expanded) || this.tbl.moves[e.moveId].total === n.st.oppSize) continue;
+              this.ask(e, out);
+            }
+            this.contenderLooks[this.root.edges.indexOf(u)] += Math.max(1, out.length);
+            if (out.length === 0) { ++this.looks; return out; }
+            this.looks += out.length;
+            return out;
+          }
           this.askBroad(out);
           if (out.length === 0) { ++this.looks; this.backup(); return out; }
         }

@@ -28,6 +28,7 @@ const MODEL_URL = new URL('./model.onnx', import.meta.url).href;
 const MOVES_URL = new URL('./az_moves.json', import.meta.url).href;
 const SERIES_URL = new URL('./series_v_gen5.json', import.meta.url).href;
 const DEFAULT_SIMS = 500;
+const UCB_C = 0.05;        // second phase by UCB over all root moves (0: top-4/2 turns)
 const SINGLE_GAME = true;  // maximize the chance to win this hand, not the series
 const DEFAULT_TIME_MS = 2500;   // what a player will wait for one move
 const SEQ_CAP = 65;       // longest token sequence model.onnx accepts
@@ -98,6 +99,8 @@ async function chooseMove(msg) {
     // the CPU maximizes its chance to win this hand. Converting to series values
     // assumed the hand ends with today's card counts, which overrated dumping cards.
     sims, training: false, seriesTable: SINGLE_GAME ? null : seriesTable, convertNet: !SINGLE_GAME, depth2,
+    // Second phase by UCB: paused moves can come back (C++ match: same strength, 0.486).
+    ucbC: UCB_C,
   });
   let lastReport = 0, evals = 0, netMs = 0, stop = 'looks';
   for (let looks = 0; search.wantsMore(looks);) {
@@ -126,7 +129,7 @@ async function chooseMove(msg) {
     stop: depth2 && search.phase1Looks < 0 ? 'phase 1' : stop, sims, timeMs: depth2 ? timeMs : null,
   };
   search.finalize();
-  return { ...search.explain(), timing, objective: SINGLE_GAME ? 'hand' : 'series' };
+  return { ...search.explain(), timing, objective: SINGLE_GAME ? 'hand' : 'series', ucb: UCB_C > 0 };
 }
 
 // Searches run strictly one at a time: an ONNX session cannot run concurrently,
