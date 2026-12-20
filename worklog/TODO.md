@@ -317,3 +317,8 @@ compared by `scripts/run_history_comparison.sh` there.
 Queued 2026-12-19 after `label-2x2`: `search-retest` (600 deals per arm, log `runs/search-retest.log`,
 read with `web/ab_summary.py`), then `history-comparison` (log `../big2-ai-nohist/runs/`; read the
 "A wins" lines, nohist vs seq per generation). Both use June's self-play search, 200 looks.
+
+Results of all these runs are kept in `worklog/results/2026-12-clean-reruns/` (summary, full logs,
+metrics, checksums) with the nets in `data/archive/`. Refresh: `scripts/archive_2026_12_19.sh`; the
+queued `archive-results` run does it after `history-comparison`, but committing it is manual
+(`git add -f` the metrics: `*.jsonl` is ignored).
