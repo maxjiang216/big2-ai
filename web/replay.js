@@ -268,7 +268,7 @@ export function createReplay({ Big2, makeCardEl, saveVerdict = null }) {
       case 'only-move':  return `${who} plays ${mv}. It was the only legal option.`;
       default:
         if (info.depth2)
-          return `${who} plays ${mv}. It checked every move against every likely reply, then looked ahead ${info.looks} times in all (up to ${info.sims}, or until time ran out), and picked the move with the best fully checked estimate.`;
+          return `${who} plays ${mv}. It checked every move against every likely reply, then looked ahead ${info.looks} times in all (up to ${info.sims}, or until time ran out), and picked the move with the best fully checked series estimate. That counts points, not only the chance to win this hand: a loss costs one point per card left, so dumping more cards can be worth a slightly lower chance to win. “Ruled out”: even winning against every reply it had not checked, the move could not catch the chosen one.`;
         return `${who} plays ${mv}. It looked ahead ${info.sims} times and picked the move it examined most.`;
     }
   }

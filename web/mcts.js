@@ -813,7 +813,11 @@ export class Search {
       candidates.unshift({ moveId, prior: 0, visits: 0, value: null, checked: true,
                            handValue: null, noReply: false, replies: [], line: [] });
 
+    // The root's value comes from deeper positions with fewer of our cards, so convert it
+    // where it was found: the chosen move's own figure, not the root's card counts.
+    const chosen = candidates.find((c) => c.moveId === moveId);
+    const handValue = chosen && chosen.handValue !== null ? chosen.handValue : this.handChance(n, n.value);
     return { moveId, reason, sims: this.sims, depth2: this.depth2, looks: this.looks, netValue: n.nnValue, value: n.value,
-             handNet: this.handChance(n, n.nnValue), handValue: this.handChance(n, n.value), candidates };
+             handNet: this.handChance(n, n.nnValue), handValue, candidates };
   }
 }
