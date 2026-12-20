@@ -30,13 +30,18 @@ train() {  # train OUTFILE ARGS...; writes OUTFILE only when finished
   # Later --epochs/--lr win, so the from-scratch start can ask for its own.
   rm -f "$out.part"
   $PY -m nn.train_az_seq --net "$NET" --batch-games 256 --seed 0 --epochs "$EPOCHS" --out "$out.part" "$@" 2>&1 | grep -E '\[seq\]|Error'
-  grep -q . "$out.part" 2>/dev/null || { echo "ABORT: no $out"; exit 1; }
-  mv "$out.part" "$out"
+  # The trainer saves after every improvement, so a crash can leave a usable-looking file.
+  local rc=${PIPESTATUS[0]}
+  ((rc == 0)) && [[ -s $out.part ]] || { echo "ABORT: training $out failed (exit $rc)"; exit 1; }
+  mv "$out.part" "$out" || { echo "ABORT: cannot write $out"; exit 1; }
+}
+promote() {  # promote MODEL: the champion is either the old file or the complete new one
+  cp "$1" "$CHAMP.part" && mv "$CHAMP.part" "$CHAMP" || { echo "ABORT: cannot promote $1"; exit 1; }
 }
 
 if [[ ! -f $STATE ]]; then
   if [[ -n $FROM ]]; then
-    cp "models/${FROM}_champ.pt" "$CHAMP" || exit 1
+    promote "models/${FROM}_champ.pt"
   else
     T=data/${OUT}_teacher
     bin/az_selfplay --teacher typed_search --games "$TEACHER_GAMES" --seed $((SEED + 9000)) \
@@ -71,7 +76,7 @@ sys.exit(bad > 0 or not m)' ${d}_games.parquet || { echo "ABORT: illegal opening
   train "$m" --games-data "${G[@]}" --player-data "${P[@]}" --opp-data "${O[@]}" --mix-decay 0.5 --lr "$LR" --init "$CHAMP"
   match "$m" models/az_seq.pt $((SEED + 40000 + g))
   if match "$m" "$CHAMP" $((SEED + 30000 + g)) "$CHAMP_DEALS"; then
-    cp "$m" "$CHAMP"; misses=0; echo "PROMOTED gen$g"
+    promote "$m"; misses=0; echo "PROMOTED gen$g"
   else
     misses=$((misses + 1)); echo "gen$g not promoted"
   fi
