@@ -32,9 +32,11 @@ struct EvalFeatures {
   int my_pts = kSingleGamePts;  // searcher's series points (constant per game)
   int opp_pts = kSingleGamePts; // opponent's series points
   std::vector<int> path_tokens; // move ids root -> leaf (after the game prefix)
-  // Neighbours in a batch with this set, the same slot and the same path up to the
-  // last move may share one net row. They get only `value` and `policy` back.
-  bool in_block = false;
+  // How many of the last moves are this position's own (1, or 2 when a forced pass
+  // follows). Neighbours in a batch with the same slot and the same path before those
+  // may share one net row; they get back only the heads of the side to move.
+  // 0: never share.
+  int own_tokens = 0;
 };
 
 // All four heads of the unified net, from the searcher's (hand-owner's) POV.

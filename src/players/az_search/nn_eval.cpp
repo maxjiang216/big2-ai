@@ -23,7 +23,8 @@ static az_prof::Counter c_prefix("nn prefix encode"), c_enc("nn leaf features (c
     c_tmax("  longest path in batch"), c_tsum("  path tokens in batch"),
     c_pmax("  longest prefix in batch"), c_psum("  prefix tokens in batch"),
     c_one("nn leaf batch-of-1 calls"), c_benc("nn block features (cpu)"),
-    c_bfwd("nn block upload+forward"), c_bdown("nn block download+unpack");
+    c_bfwd("nn block upload+forward"), c_bdown("nn block download+unpack"),
+    c_brows("  net rows in block batch");
 static void prof_sync(const torch::Device &d) {
   if (az_prof::sync() && d.is_cuda()) torch::cuda::synchronize();
 }
@@ -42,7 +43,7 @@ NNEvaluator::NNEvaluator(const std::string &model_path, torch::Device device,
   head_dim_ = (int)cfg[2];
   d_model_ = (int)cfg[3];
   seq_cap_ = (int)cfg[4];
-  has_blocks_ = use_kv_cache_ && net_.find_method("forward_block").has_value();
+  has_blocks_ = use_kv_cache_ && net_.find_method("forward_group").has_value();
 
   plen_.assign(max_slots, 1);  // empty prefix = BOS only
   raw_hist_.assign(max_slots, {});
@@ -156,10 +157,10 @@ void NNEvaluator::eval_into(const std::vector<int> &slot_ids,
                             const std::vector<NetEval *> &out) {
   std::vector<int> shared, own;
   if (has_blocks_ && NNOptions::get().block_len > 0)
-    for (int i = 0; i < (int)feats.size(); ++i) (feats[i].in_block ? shared : own).push_back(i);
+    for (int i = 0; i < (int)feats.size(); ++i) (feats[i].own_tokens ? shared : own).push_back(i);
   if (shared.empty() || (int)shared.size() < NNOptions::get().block_at)
     return eval_rows(slot_ids, feats, out);
-  eval_blocks(shared, slot_ids, feats, out);
+  eval_groups(shared, slot_ids, feats, out);
   if (own.empty()) return;
   std::vector<int> sl;
   std::vector<EvalFeatures> fe;
@@ -169,61 +170,109 @@ void NNEvaluator::eval_into(const std::vector<int> &slot_ids,
   eval_rows(sl, fe, to);
 }
 
-void NNEvaluator::eval_blocks(const std::vector<int> &rows, const std::vector<int> &slot_ids,
+const float *NNEvaluator::fetch(const torch::Tensor &t) {
+  const auto flat = t.to(torch::kFloat32).flatten();
+  if (!device_.is_cuda()) {
+    fetched_ = flat.contiguous();
+    return fetched_.data_ptr<float>();
+  }
+  if (!fetched_.defined() || fetched_.numel() < flat.numel())
+    fetched_ = torch::empty({flat.numel() * 5 / 4}, torch::TensorOptions().pinned_memory(true));
+  fetched_.slice(0, 0, flat.numel()).copy_(flat);
+  return fetched_.data_ptr<float>();
+}
+
+void NNEvaluator::eval_groups(const std::vector<int> &rows, const std::vector<int> &slot_ids,
                               const std::vector<EvalFeatures> &feats,
                               const std::vector<NetEval *> &out) {
-  const int N = (int)rows.size(), most = NNOptions::get().block_len;
+  const int N = (int)rows.size(), most = std::max(2, NNOptions::get().block_len);
   az_prof::Timer t_enc(c_benc, N);
-  std::vector<int> first;  // index into `rows` where each block starts
-  int K = 0, T = 1;
+  auto shared_len = [&](int i) {
+    return (int)feats[rows[i]].path_tokens.size() - feats[rows[i]].own_tokens;
+  };
+  // Which net row each position goes in, and the place of its own last move there.
+  std::vector<int> first, row(N), place(N);  // first: index into `rows` per net row
+  int K = 0, T = 0, used = 0;
   for (int i = 0; i < N; ++i) {
-    const auto &p = feats[rows[i]].path_tokens;
-    bool joins = !first.empty() && i - first.back() < most && slot_ids[rows[i]] == slot_ids[rows[i - 1]];
-    if (joins) {
-      const auto &q = feats[rows[i - 1]].path_tokens;
-      joins = p.size() == q.size() && std::equal(p.begin(), p.end() - 1, q.begin());
-    }
-    if (!joins) first.push_back(i);
-    K = std::max(K, i - first.back() + 1);
-    T = std::max(T, (int)p.size() - 1);
+    const EvalFeatures &f = feats[rows[i]];
+    bool joins = i > 0 && used + f.own_tokens <= most && slot_ids[rows[i]] == slot_ids[rows[i - 1]] &&
+                 shared_len(i) == shared_len(i - 1);
+    if (joins)
+      joins = std::equal(f.path_tokens.begin(), f.path_tokens.begin() + shared_len(i),
+                         feats[rows[i - 1]].path_tokens.begin());
+    if (!joins) { first.push_back(i); used = 0; }
+    used += f.own_tokens;
+    row[i] = (int)first.size() - 1;
+    place[i] = used - 1;
+    K = std::max(K, used);
+    T = std::max(T, shared_len(i));
   }
   const int G = (int)first.size();
   const auto lopts = torch::TensorOptions().dtype(torch::kInt64);
   auto slots = torch::zeros({G}, lopts), plen = torch::zeros({G}, lopts);
   auto path = torch::zeros({G, T}, lopts), path_len = torch::zeros({G}, lopts);
-  auto replies = torch::zeros({G, K}, lopts), pick = torch::zeros({N}, lopts);
+  auto own = torch::zeros({G, K}, lopts), after = torch::full({G, K}, -1, lopts);
+  auto pick = torch::zeros({N}, lopts);
   int64_t pmax = NNOptions::get().trim ? 1 : seq_cap_;
   for (int g = 0; g < G; ++g) {
-    const int lo = first[g], hi = g + 1 < G ? first[g + 1] : N, slot = slot_ids[rows[lo]];
+    const int lo = first[g], slot = slot_ids[rows[lo]];
     const auto &p = feats[rows[lo]].path_tokens;
     slots.data_ptr<int64_t>()[g] = slot;
     plen.data_ptr<int64_t>()[g] = plen_[slot];
     pmax = std::max(pmax, plen_[slot]);
-    std::copy(p.begin(), p.end() - 1, path.data_ptr<int64_t>() + g * T);
-    path_len.data_ptr<int64_t>()[g] = (int64_t)p.size() - 1;
-    for (int i = lo; i < hi; ++i) {
-      replies.data_ptr<int64_t>()[g * K + i - lo] = feats[rows[i]].path_tokens.back();
-      pick.data_ptr<int64_t>()[i] = g * K + i - lo;
-    }
+    if (T > 0) std::copy(p.begin(), p.begin() + shared_len(lo), path.data_ptr<int64_t>() + g * T);
+    path_len.data_ptr<int64_t>()[g] = shared_len(lo);
   }
-  const Side side = side_inputs(N, [&](int i) -> const EvalFeatures & { return feats[rows[i]]; });
+  std::vector<int> order;  // positions where we are to move first, as the net wants them
+  order.reserve(N);
+  for (bool ours : {true, false})
+    for (int i = 0; i < N; ++i)
+      if (feats[rows[i]].owner_to_move == ours) order.push_back(i);
+  int64_t n_ours = 0;
+  for (int n = 0; n < N; ++n) {
+    const int i = order[n];
+    const EvalFeatures &f = feats[rows[i]];
+    const int64_t at = (int64_t)row[i] * K + place[i];
+    own.data_ptr<int64_t>()[at] = f.path_tokens.back();
+    if (f.own_tokens == 2) {
+      own.data_ptr<int64_t>()[at - 1] = f.path_tokens[f.path_tokens.size() - 2];
+      after.data_ptr<int64_t>()[at] = place[i] - 1;
+    }
+    pick.data_ptr<int64_t>()[n] = at;
+    n_ours += f.owner_to_move;
+  }
+  const Side side =
+      side_inputs(N, [&](int n) -> const EvalFeatures & { return feats[rows[order[n]]]; });
   t_enc.stop();
 
   torch::NoGradGuard ng;
   az_prof::Timer t_fwd(c_bfwd, N);
   Fp16Scope fp16(NNOptions::get().fp16 && device_.is_cuda());
   std::vector<torch::jit::IValue> in{kv_pool_.slice(4, 0, pmax).index_select(0, slots.to(device_))};
-  for (const auto &t : {plen, path, path_len, replies, pick}) in.emplace_back(t.to(device_));
+  for (const auto &t : {plen, path, path_len, own, after, pick}) in.emplace_back(t.to(device_));
+  in.emplace_back(n_ours);
   for (const auto &t : side) in.emplace_back(t.to(device_));
-  const auto r = net_.get_method("forward_block")(in).toTensor();
+  const auto r = net_.get_method("forward_group")(in).toTuple();
   prof_sync(device_);
   t_fwd.stop();
+  az_prof::Timer t_rows(c_brows, G);
+  t_rows.stop();
   az_prof::Timer t_down(c_bdown, N);
-  const auto cpu = r.to(torch::kCPU, torch::kFloat32).contiguous();
-  const float *v = cpu.data_ptr<float>();
-  for (int i = 0; i < N; ++i, v += 1 + AZ_PLAYER_HEAD_DIM) {
-    out[rows[i]]->value = v[0];
-    std::copy(v + 1, v + 1 + AZ_PLAYER_HEAD_DIM, out[rows[i]]->policy.begin());
+  if (n_ours > 0) {
+    const float *v = fetch(r->elements()[0].toTensor());
+    for (int n = 0; n < n_ours; ++n, v += 1 + AZ_PLAYER_HEAD_DIM) {
+      NetEval &e = *out[rows[order[n]]];
+      e.value = v[0];
+      std::copy(v + 1, v + 1 + AZ_PLAYER_HEAD_DIM, e.policy.begin());
+    }
+  }
+  if (n_ours < N) {
+    const float *v = fetch(r->elements()[1].toTensor());
+    for (int n = (int)n_ours; n < N; ++n, v += 2 * AZ_OPP_HEAD_DIM) {
+      NetEval &e = *out[rows[order[n]]];
+      std::copy(v, v + AZ_OPP_HEAD_DIM, e.behavior.begin());
+      std::copy(v + AZ_OPP_HEAD_DIM, v + 2 * AZ_OPP_HEAD_DIM, e.qa.begin());
+    }
   }
 }
 
@@ -347,26 +396,18 @@ void NNEvaluator::eval_one_batch(const std::vector<int> &slot_ids,
   }
 
   az_prof::Timer t_down(c_down, B);
-  auto value = out->elements()[0].toTensor().to(torch::kCPU, torch::kFloat32).contiguous();
-  auto policy = out->elements()[1].toTensor().to(torch::kCPU, torch::kFloat32).contiguous();
-  auto behavior = out->elements()[2].toTensor().to(torch::kCPU, torch::kFloat32).contiguous();
-  auto qa = out->elements()[3].toTensor().to(torch::kCPU, torch::kFloat32).contiguous();
+  const float *v = fetch(torch::cat({out->elements()[0].toTensor().view({B, 1}),
+                                     out->elements()[1].toTensor(), out->elements()[2].toTensor(),
+                                     out->elements()[3].toTensor()}, 1));
   t_down.stop();
   az_prof::Timer t_unpack(c_unpack, B);
-  const float *vp = value.data_ptr<float>();
-  const float *pp = policy.data_ptr<float>();
-  const float *bp = behavior.data_ptr<float>();
-  const float *qp = qa.data_ptr<float>();
-
   for (int i = 0; i < B; ++i) {
     NetEval &r = *out_to[i];
-    r.value = vp[i];
-    std::copy(pp + i * AZ_PLAYER_HEAD_DIM, pp + (i + 1) * AZ_PLAYER_HEAD_DIM,
-              r.policy.begin());
-    std::copy(bp + i * AZ_OPP_HEAD_DIM, bp + (i + 1) * AZ_OPP_HEAD_DIM,
-              r.behavior.begin());
-    std::copy(qp + i * AZ_OPP_HEAD_DIM, qp + (i + 1) * AZ_OPP_HEAD_DIM,
-              r.qa.begin());
+    r.value = *v++;
+    auto take = [&](auto &to) { std::copy(v, v + to.size(), to.begin()); v += to.size(); };
+    take(r.policy);
+    take(r.behavior);
+    take(r.qa);
   }
 }
 

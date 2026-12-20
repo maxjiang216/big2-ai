@@ -33,8 +33,8 @@ struct NNOptions {
                       // by about 0.001, so results are equivalent, not identical
   int split_at = 0;   // batches of at least this many rows go in two halves, short
                       // search paths and long ones, so short ones carry less padding
-  int block_len = 16;  // most replies sharing one net row; longer lists take several
-                       // rows. 0: every position gets its own row
+  int block_len = 16;  // most moves that are not shared in one net row; longer lists
+                       // take several rows. 0: every position gets its own row
   int block_at = 512;  // fewer block positions than this in a batch join the ordinary
                        // rows: a second GPU call would cost more than it saves
   bool fuser = true;  // TorchScript's GPU kernel fuser: compiles kernels while running
@@ -60,8 +60,8 @@ public:
   std::vector<NetEval> eval_batch(const std::vector<int> &slot_ids,
                                   const std::vector<EvalFeatures> &feats);
 
-  // The same, writing the answer to feats[i] into *out[i]. in_block answers have only
-  // value and policy.
+  // The same, writing the answer to feats[i] into *out[i]. Answers to positions with
+  // own_tokens have only the heads of the side to move.
   void eval_into(const std::vector<int> &slot_ids, const std::vector<EvalFeatures> &feats,
                  const std::vector<NetEval *> &out);
 
@@ -80,10 +80,14 @@ private:
                  const std::vector<NetEval *> &out);
   void eval_one_batch(const std::vector<int> &slot_ids, const std::vector<EvalFeatures> &feats,
                       const std::vector<NetEval *> &out);
-  // The in_block positions `rows` of the batch, replies sharing rows; fills `out`.
-  void eval_blocks(const std::vector<int> &rows, const std::vector<int> &slot_ids,
+  // The positions `rows` of the batch that may share net rows; fills `out`.
+  void eval_groups(const std::vector<int> &rows, const std::vector<int> &slot_ids,
                    const std::vector<EvalFeatures> &feats, const std::vector<NetEval *> &out);
-  bool has_blocks_ = false;  // older nets lack forward_block
+  bool has_blocks_ = false;  // older nets lack forward_group
+  // Copy to the CPU as float32; valid until the next call. Through pinned memory, which
+  // is several times faster than a plain copy.
+  const float *fetch(const torch::Tensor &t);
+  torch::Tensor fetched_;
   mutable torch::jit::Module net_;
   torch::Device device_;
   int n_layers_, n_heads_, head_dim_, d_model_, seq_cap_;

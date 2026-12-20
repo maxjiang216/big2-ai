@@ -111,35 +111,51 @@ def test_kv_equivalence(net, fp16_pool: bool = False):
     print(f"ok test_kv_equivalence fp16={fp16_pool}")
 
 
-def test_block(net):
-    """forward_block == the full history read out once per reply, with mixed history,
-    path and reply counts, and a reply must not notice the other replies."""
+def test_group(net):
+    """forward_group == the full history read out once per position, with mixed history,
+    path (0 allowed) and group sizes, some moves followed by a pass, and a position must
+    not notice the others in its row."""
     G, P, T, K = 7, 12, 4, 9
     plens = torch.from_numpy(RNG.integers(0, P + 1, size=G)).long()
-    tlens = torch.from_numpy(RNG.integers(1, T + 1, size=G)).long()
-    ks = RNG.integers(1, K + 1, size=G)
-    prefix, path, replies = _rand_tokens(G, P), _rand_tokens(G, T), _rand_tokens(G, K)
-    pick = torch.tensor([g * K + k for g in range(G) for k in range(ks[g])])
-    sides = _rand_inputs(len(pick))
-    want = []
-    for n, i in enumerate(pick.tolist()):
-        g, k = divmod(i, K)
-        line = torch.cat([prefix[g, : plens[g]], path[g, : tlens[g]], replies[g, k : k + 1]])
-        v, pol, _, _ = _full_readout(
-            net, line[None], torch.tensor([len(line)]), [s[n : n + 1] for s in sides]
-        )
-        want.append(torch.cat([v.view(1, 1), pol], 1))
-    want = torch.cat(want)
-    kv, _ = net.encode_prefix(prefix, plens)
-    got = net.forward_block(kv, plens + 1, path, tlens, replies, pick, *sides)
-    assert torch.allclose(got, want, atol=2e-5), (got - want).abs().max()
-    other = replies.clone()
-    other[:, 1:] = _rand_tokens(G, K - 1)
-    again = net.forward_block(kv, plens + 1, path, tlens, other, pick, *sides)
-    first = pick % K == 0
-    assert torch.allclose(again[first], got[first], atol=2e-5)
-    assert not torch.allclose(again[~first], got[~first], atol=1e-3)
-    print("ok test_block")
+    for T in (0, 4):
+        tlens = torch.from_numpy(RNG.integers(0, T + 1, size=G)).long()
+        tlens[0] = 0
+        prefix, path, own = _rand_tokens(G, P), _rand_tokens(G, T), _rand_tokens(G, K)
+        after = torch.full((G, K), -1).long()
+        for g in range(G):  # the last g % 4 places are passes after one of the first moves
+            for j in range(g % 4):
+                own[g, K - 1 - j], after[g, K - 1 - j] = 0, 2 * j
+        pick = torch.from_numpy(RNG.permutation(G * K)[:40]).long()
+        n_ours = 23
+        sides = _rand_inputs(len(pick))
+        want = []
+        for n, i in enumerate(pick.tolist()):
+            g, k = divmod(i, K)
+            mine = [own[g, k : k + 1]]
+            if after[g, k] >= 0:
+                mine.insert(0, own[g, after[g, k]][None])
+            line = torch.cat([prefix[g, : plens[g]], path[g, : tlens[g]], *mine])
+            v, pol, beh, qa = _full_readout(
+                net, line[None], torch.tensor([len(line)]), [s[n : n + 1] for s in sides]
+            )
+            want.append(torch.cat([v.view(1, 1), pol] if n < n_ours else [beh, qa], 1))
+        kv, _ = net.encode_prefix(prefix, plens)
+
+        def run(own):
+            return net.forward_group(
+                kv, plens + 1, path, tlens, own, after, pick, n_ours, *sides
+            )
+
+        got = run(own)
+        for x, y in zip(got, (torch.cat(want[:n_ours]), torch.cat(want[n_ours:]))):
+            assert torch.allclose(x, y, atol=2e-5), (x - y).abs().max()
+        other = own.clone()
+        other[:, 1] = (other[:, 1] + 1) % 400  # nothing follows move 1
+        again = run(other)
+        hit = pick % K == 1
+        for x, y, h in zip(got, again, (hit[:n_ours], hit[n_ours:])):
+            assert torch.allclose(x[~h], y[~h], atol=2e-5)
+    print("ok test_group")
 
 
 def test_bos_alignment(net):
@@ -223,7 +239,7 @@ def main():
             test_kv_equivalence(net, fp16_pool=False)
             test_kv_equivalence(net, fp16_pool=True)
             test_bos_alignment(net)
-            test_block(net)
+            test_group(net)
             test_scripted_roundtrip(net)
             test_history_use(net, uses_history=cls is Big2NetSeqAZ)
     assert SEQ_CAP >= 66

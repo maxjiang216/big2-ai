@@ -901,7 +901,7 @@ void test_depth2_matches_brute_force(bool blocks) {
 }
 
 // The second phase fills the budget exactly, and the tree survives a real move.
-void test_depth2_budget_and_reuse(bool blocks) {
+void test_depth2_budget_and_reuse(bool blocks, bool broad = false) {
   std::mt19937 rng(9);
   int reused = 0;
   for (int i = 0; i < 100; ++i) {
@@ -912,10 +912,12 @@ void test_depth2_budget_and_reuse(bool blocks) {
     SearchConfig cfg{1.5f, 400, 0, true};
     cfg.depth2 = true;
     cfg.blocks = blocks;
+    cfg.broad = broad;
     Search s(root, {}, cfg);
     s.run(ev);
     assert(s.looks() >= ev.calls);
-    if (s.phase1_looks() >= 0 && s.phase1_looks() < 400) assert(ev.calls <= 400);
+    if (s.phase1_looks() >= 0 && s.phase1_looks() < 400)
+      assert(ev.calls <= 400 + (broad ? 60 : 0));  // the last group may run over
     const int mv = s.best_move();
     const Node *child = nullptr;
     for (const Edge &e : s.root_node()->edges) if (e.move_id == mv) child = e.child;
@@ -944,45 +946,63 @@ void test_depth2_budget_and_reuse(bool blocks) {
   assert(reused > 20);
 }
 
-// What is asked for together: root moves first, then the replies to one move. Those
-// marked in_block differ only in the last move, leave us to move and sit side by side.
-void test_block_requests() {
+// What is asked for together hangs from one position: the lines agree except for each
+// one's own last move and the pass it may force. Only the heads of the side to move may
+// be read. With `broad`, all our likely moves below the root are asked for at once.
+void test_group_requests(bool broad) {
   std::mt19937 rng(21);
-  int blocks = 0, passes = 0;
+  int groups = 0, passes = 0, opened = 0;
   for (int i = 0; i < 200; ++i) {
     const SearchState root = random_position(rng);
     if (compute_legal_moves(root.our_hand, Move(root.last_move)).size() < 2 ||
         az_definitive_move(root, true)) continue;
     HashEval ev;
-    SearchConfig cfg{1.5f, 1, 0, false};
+    SearchConfig cfg{1.5f, broad ? 300 : 1, 0, false};
     cfg.depth2 = cfg.blocks = true;
+    cfg.broad = broad;
+    cfg.skip_moves = 0.0f;
     Search s(root, {}, cfg);
     for (int n = 0; s.wants_more(n);) {
       const auto asked = s.select_looks();
       n += std::max(1, (int)asked.size());
+      assert(s.looks() == n);
       if (asked.empty()) continue;
-      const EvalFeatures *before = nullptr;
-      for (const EvalFeatures &f : asked) {
-        if (!f.in_block) {
-          assert(!before);
-          if (f.path_tokens.size() == 3) { assert(f.path_tokens[2] == kPASS); ++passes; }
-          continue;
-        }
-        assert(f.owner_to_move && f.path_tokens.size() == 2);
-        if (before) assert(before->path_tokens[0] == f.path_tokens[0]);
-        before = &f;
-      }
-      blocks += before != nullptr;
+      auto shared = [](const EvalFeatures &f) {
+        return std::vector<int>(f.path_tokens.begin(), f.path_tokens.end() - f.own_tokens);
+      };
       std::vector<NetEval> answers;
       for (const EvalFeatures &f : asked) {
+        assert(asked.size() == 1 || f.own_tokens > 0);
+        assert(shared(f) == shared(asked[0]));
+        if (f.own_tokens == 2) { assert(f.path_tokens.back() == kPASS); ++passes; }
         answers.push_back(ev.eval(f));
-        if (f.in_block) { answers.back().qa.fill(NAN); answers.back().behavior.fill(NAN); }
+        if (!f.own_tokens) continue;
+        if (f.owner_to_move) { answers.back().qa.fill(NAN); answers.back().behavior.fill(NAN); }
+        else { answers.back().value = NAN; answers.back().policy.fill(NAN); }
       }
+      groups += asked.size() > 1;
       s.apply_looks(answers);
       assert(s.root_value() >= 0.0f && s.root_value() <= 1.0f);
     }
+    // Every node is worth what its children say, and opened ones have all of them.
+    std::function<void(const Node *)> check = [&](const Node *n) {
+      if (!n->expanded || n->terminal) return;
+      double avg = 0.0, best = -1.0;
+      for (const Edge &e : n->edges) {
+        const bool seen = e.child && e.child->expanded;
+        if (n->opened) assert(seen);
+        avg += e.prior * (seen ? e.child->value : e.move_value);
+        if (seen) best = std::max(best, (double)e.child->value);
+        if (e.child) check(e.child);
+      }
+      opened += n->opened;
+      if (n == s.root_node()) return;
+      const double want = n->st.side == kOpp ? avg : best >= 0.0 ? best : n->nn_value;
+      assert(std::abs(n->value - want) < 1e-4);
+    };
+    check(s.root_node());
   }
-  assert(blocks > 100 && passes > 0);
+  assert(groups > 100 && passes > 0 && (opened > 1000) == broad);
 }
 
 }  // namespace
@@ -992,7 +1012,9 @@ void run_az_search_tests() {
     test_depth2_matches_brute_force(blocks);
     test_depth2_budget_and_reuse(blocks);
   }
-  test_block_requests();
+  test_depth2_budget_and_reuse(true, true);
+  test_group_requests(false);
+  test_group_requests(true);
   test_head_dims();
   test_opp_index_mapping();
   test_player_factored_head();

@@ -81,6 +81,8 @@ static float g_tau = 0.0455f;
 static float g_skip = 0.01f;
 static bool g_blocks = false;
 static int g_block_min = 1;
+static bool g_broad = false;
+static float g_skip_moves = SearchConfig{}.skip_moves;
 
 
 static SearchState mover_state(const Game &game, int mover, const int pts[2]) {
@@ -384,6 +386,8 @@ static void run_search_selfplay(NNEvaluator &nn, int total_games, int slots_n,
         sc.skip_replies = g_skip;
         sc.blocks = g_blocks;
         sc.block_min = g_block_min;
+        sc.broad = g_broad;
+        sc.skip_moves = g_skip_moves;
         tr = std::make_unique<Search>(st, s.history, sc);
       } else {
         tr->advance_root(st, s.history);
@@ -631,9 +635,13 @@ int main(int argc, char **argv) {
   g_depth2 = std::atoi(arg(argc, argv, "--depth2", "0"));
   g_tau = (float)std::atof(arg(argc, argv, "--tau", "0.0455"));
   g_skip = (float)std::atof(arg(argc, argv, "--skip-replies", "0.01"));
-  // --blocks 1: ask for many replies to a move together; needs a net with forward_block.
+  // --blocks 1: ask for many replies to a move together; needs a net with forward_group.
   g_blocks = std::atoi(arg(argc, argv, "--blocks", "0"));
   g_block_min = std::atoi(arg(argc, argv, "--block-min", "1"));
+  // --broad 1: the second phase opens all our moves after the likeliest replies, minus the
+  // least likely --skip-moves of probability. Needs --depth2 1 --blocks 1.
+  g_broad = std::atoi(arg(argc, argv, "--broad", "0"));
+  g_skip_moves = (float)std::atof(arg(argc, argv, "--skip-moves", std::to_string(g_skip_moves).c_str()));
   // gen0 bootstrap teacher: a registry policy (e.g. typed_search) plays self-play
   // and the NN imitates it. Empty -> uniform-random gen0 (only relevant when no
   // --model is given).
@@ -693,7 +701,7 @@ int main(int argc, char **argv) {
                 games, sims, slots, device_str.c_str(), use_kv_cache ? "on" : "off");
     NNEvaluator nn(model, device, /*max_slots=*/slots, use_kv_cache);
     if (g_blocks && !nn.has_blocks())
-      std::printf("[az_selfplay] net has no forward_block: one row per reply "
+      std::printf("[az_selfplay] net has no forward_group: one row per reply "
                   "(scripts/reexport_seq.py adds it)\n");
     run_search_selfplay(nn, games, slots, sims, seed, series, natural_frac,
                         no_explore, batch_target, stats_out.empty() ? nullptr : &stats, ps, os, gs);

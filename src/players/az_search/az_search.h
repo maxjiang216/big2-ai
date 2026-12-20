@@ -81,6 +81,14 @@ struct SearchConfig {
   // net's own reply values, or all of them if it looks like finishing.
   bool blocks = false;
   int block_min = 1;  // ... but at least this many
+  // Second phase by breadth, needs `blocks`: follow the replies to a leading move,
+  // likeliest first, and look at all our answers to one together; go deeper, into the
+  // best answer so far, only once the other replies have had their share of looks.
+  bool broad = false;
+  // broad: our least likely moves, up to this much probability in total, are not
+  // looked at, at positions below the root.
+  float skip_moves = 0.05f;
+  int reply_group = 8;  // broad: most replies asked for together below the first phase
 };
 
 struct Node;
@@ -120,6 +128,7 @@ struct Node {
   SearchState st;
   bool expanded = false;
   bool terminal = false;
+  bool opened = false;       // broad: our moves here were asked for together
   int forced_win_move = -1;  // player node we can win from outright (incl. DS8)
   float nn_value = 0.5f;     // leaf estimate, P(root wins)
   float value = 0.5f;        // backed-up expectimax value
@@ -143,8 +152,9 @@ public:
 
   LeafRequest select_leaf();
   // Every look that can be made at once; empty when the step needed no net. Each one
-  // counts towards the budget. With cfg.blocks: first all root moves, then
-  // replies to one move at a time. Otherwise the same as select_leaf().
+  // counts towards the budget, and a step without any counts as one. With cfg.blocks:
+  // first all root moves, then replies to one move at a time; with cfg.broad also groups
+  // in the second phase. Otherwise the same as select_leaf().
   std::vector<EvalFeatures> select_looks();
   void apply_looks(const std::vector<NetEval> &answers);
   // False once `looks` (made since the last advance_root) are enough. Depth 2
@@ -226,6 +236,11 @@ private:
   // `bar`, if given, gets the value of the best finished move (-1: none yet).
   Edge *next_unchecked(int &reply, float *bar = nullptr);
   Edge *select_contender();
+  // Helpers of select_looks(). ask() adds a child of path_.back() to the batch unless
+  // the game is over there; step_into() makes that child the end of the path.
+  void ask(Edge &e, std::vector<EvalFeatures> &out);
+  void step_into(const Edge &e);
+  void ask_broad(std::vector<EvalFeatures> &out);  // one second-phase step
   void backup();
   void release(Node *n);  // frees n and its whole (detached) subtree
 
@@ -236,8 +251,8 @@ private:
   std::size_t live_nodes_ = 0;
   Node *root_ = nullptr;
   Node *pending_ = nullptr;                      // leaf awaiting apply_eval
-  std::vector<Node *> batch_;                    // leaves awaiting apply_looks
-  Node *batch_parent_ = nullptr;                 // ... and the node they hang from
+  std::vector<Node *> batch_;                    // leaves awaiting apply_looks, all
+                                                 // children of path_.back()
   std::vector<Node *> path_;                     // root..leaf for current sim
   std::vector<int> history_;                     // game start -> root (prefix)
   std::vector<int> path_tokens_;                 // root -> current leaf tokens

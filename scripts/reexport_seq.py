@@ -1,5 +1,5 @@
 """Save a seq net again with the current code, so older nets get new entry points
-such as forward_block. The weights do not change.
+such as forward_group. The weights do not change.
 
     uv run python -m scripts.reexport_seq models/old.pt models/new.pt
 """

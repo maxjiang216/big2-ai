@@ -159,6 +159,12 @@ int main(int argc, char **argv) {
   // Replies to a move in one net row (SearchConfig::blocks).
   const bool blocks_a = std::atoi(arg(argc, argv, "--blocks-a", "0"));
   const bool blocks_b = std::atoi(arg(argc, argv, "--blocks-b", "0"));
+  // Breadth in the second phase (SearchConfig::broad), which needs --blocks-a/-b 1.
+  const bool broad_a = std::atoi(arg(argc, argv, "--broad-a", "0"));
+  const bool broad_b = std::atoi(arg(argc, argv, "--broad-b", "0"));
+  const std::string skip_moves = std::to_string(SearchConfig{}.skip_moves);
+  const float skip_moves_a = (float)std::atof(arg(argc, argv, "--skip-moves-a", skip_moves.c_str()));
+  const float skip_moves_b = (float)std::atof(arg(argc, argv, "--skip-moves-b", skip_moves.c_str()));
   const int block_min = std::atoi(arg(argc, argv, "--block-min", "1"));
   const int slots_n = std::atoi(arg(argc, argv, "--slots", "512"));
   const unsigned base_seed = (unsigned)std::strtoul(arg(argc, argv, "--seed", "42"), nullptr, 10);
@@ -351,6 +357,8 @@ int main(int argc, char **argv) {
                 sc.skip_replies = useA ? skip_a : skip_b;
                 sc.blocks = useA ? blocks_a : blocks_b;
                 sc.block_min = block_min;
+                sc.broad = useA ? broad_a : broad_b;
+                sc.skip_moves = useA ? skip_moves_a : skip_moves_b;
                 return sc;
               }());
         else
