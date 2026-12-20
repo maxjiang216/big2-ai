@@ -296,6 +296,73 @@ class Big2NetSeqAZ(nn.Module):
         return self.readout(h_out, hand, oppmax, osz, usz, otm, mpts, opts)
 
     @torch.jit.export
+    def forward_block(
+        self,
+        kv: torch.Tensor,  # [G, L, 2, H, P1, Dh] cached prefix, one per block
+        plen: torch.Tensor,  # [G] int64 valid prefix length incl. BOS
+        path: torch.Tensor,  # [G, T] int64 moves shared by the block (padded)
+        path_len: torch.Tensor,  # [G] int64, at least 1
+        replies: torch.Tensor,  # [G, K] int64 last moves (padded)
+        pick: torch.Tensor,  # [N] int64 g * K + k of every real reply
+        hand: torch.Tensor,  # [N, 48]; the rest as in forward_leaf, per reply
+        oppmax: torch.Tensor,
+        osz: torch.Tensor,
+        usz: torch.Tensor,
+        otm: torch.Tensor,
+        mpts: torch.Tensor,
+        opts: torch.Tensor,
+    ) -> torch.Tensor:
+        """Positions that differ only in their last move, sharing one row: every
+        reply sees the prefix, the shared path and itself, not the other replies.
+        Same numbers as forward_leaf on path + [reply]. Returns [N, 1 + 138]:
+        value and policy, all the search reads when it is our turn."""
+        kv = kv.to(self.tok_proj.weight.dtype)
+        G, T = path.shape
+        K = replies.shape[1]
+        P1 = kv.shape[4]
+        dev = path.device
+        ar_t = torch.arange(T, device=dev)
+        real = ar_t.unsqueeze(0) < path_len.unsqueeze(1)  # [G, T]
+        pos = torch.cat(
+            [
+                plen.unsqueeze(1) + ar_t.unsqueeze(0),
+                (plen + path_len).unsqueeze(1).expand(G, K),
+            ],
+            dim=1,
+        ).clamp(max=self.seq_cap - 1)
+        toks = torch.cat([path, replies], dim=1)
+        x = self.tok_proj(F.embedding(toks, self.token_feats))
+        x = x + F.embedding(pos, self.pos_emb)
+        S = T + K
+        pre = (torch.arange(P1, device=dev).unsqueeze(0) < plen.unsqueeze(1)).unsqueeze(1)
+        causal = (ar_t.unsqueeze(1) >= ar_t.unsqueeze(0)).unsqueeze(0).expand(G, T, T)
+        on_path = torch.cat([causal, real.unsqueeze(1).expand(G, K, T)], dim=1)
+        itself = torch.cat(
+            [
+                torch.zeros(T, K, dtype=torch.bool, device=dev),
+                torch.eye(K, device=dev) > 0,
+            ],
+            dim=0,
+        )
+        keep = torch.cat(
+            [pre.expand(G, S, P1), on_path, itself.unsqueeze(0).expand(G, S, K)], dim=2
+        )
+        mask = torch.zeros(G, S, P1 + S, dtype=x.dtype, device=dev)
+        mask = mask.masked_fill(~keep, self.neg_mask).unsqueeze(1)
+        for i, blk in enumerate(self.blocks):
+            q, k, v = blk.qkv_proj(x)
+            attn = F.scaled_dot_product_attention(
+                q,
+                torch.cat([kv[:, i, 0], k], dim=2),
+                torch.cat([kv[:, i, 1], v], dim=2),
+                attn_mask=mask,
+            )
+            x = blk.post(x, attn)
+        h = self.ln_f(x[:, T:].reshape(G * K, self.d_model).index_select(0, pick))
+        r = self._readout_x(h, hand, oppmax, osz, usz, otm, mpts, opts)
+        return torch.cat([self.value_head(r).view(-1, 1), self.policy_head(r)], dim=1)
+
+    @torch.jit.export
     def readout(
         self,
         h: torch.Tensor,  # [B, d] history hidden at the decision position
@@ -458,6 +525,27 @@ class Big2NetNoHistAZ(Big2NetSeqAZ):
         last = path.gather(1, (path_len - 1).clamp(min=0).unsqueeze(1)).squeeze(1)
         h = torch.where((path_len == 0).unsqueeze(1), h_last, self._table(last))
         return self.readout(h, hand, oppmax, osz, usz, otm, mpts, opts)
+
+    @torch.jit.export
+    def forward_block(
+        self,
+        kv: torch.Tensor,
+        plen: torch.Tensor,
+        path: torch.Tensor,
+        path_len: torch.Tensor,
+        replies: torch.Tensor,
+        pick: torch.Tensor,
+        hand: torch.Tensor,
+        oppmax: torch.Tensor,
+        osz: torch.Tensor,
+        usz: torch.Tensor,
+        otm: torch.Tensor,
+        mpts: torch.Tensor,
+        opts: torch.Tensor,
+    ) -> torch.Tensor:
+        h = self._table(replies.reshape(-1).index_select(0, pick))
+        r = self._readout_x(h, hand, oppmax, osz, usz, otm, mpts, opts)
+        return torch.cat([self.value_head(r).view(-1, 1), self.policy_head(r)], dim=1)
 
     @torch.jit.ignore
     def embedding_param_ids(self) -> set:

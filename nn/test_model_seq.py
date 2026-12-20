@@ -111,6 +111,37 @@ def test_kv_equivalence(net, fp16_pool: bool = False):
     print(f"ok test_kv_equivalence fp16={fp16_pool}")
 
 
+def test_block(net):
+    """forward_block == the full history read out once per reply, with mixed history,
+    path and reply counts, and a reply must not notice the other replies."""
+    G, P, T, K = 7, 12, 4, 9
+    plens = torch.from_numpy(RNG.integers(0, P + 1, size=G)).long()
+    tlens = torch.from_numpy(RNG.integers(1, T + 1, size=G)).long()
+    ks = RNG.integers(1, K + 1, size=G)
+    prefix, path, replies = _rand_tokens(G, P), _rand_tokens(G, T), _rand_tokens(G, K)
+    pick = torch.tensor([g * K + k for g in range(G) for k in range(ks[g])])
+    sides = _rand_inputs(len(pick))
+    want = []
+    for n, i in enumerate(pick.tolist()):
+        g, k = divmod(i, K)
+        line = torch.cat([prefix[g, : plens[g]], path[g, : tlens[g]], replies[g, k : k + 1]])
+        v, pol, _, _ = _full_readout(
+            net, line[None], torch.tensor([len(line)]), [s[n : n + 1] for s in sides]
+        )
+        want.append(torch.cat([v.view(1, 1), pol], 1))
+    want = torch.cat(want)
+    kv, _ = net.encode_prefix(prefix, plens)
+    got = net.forward_block(kv, plens + 1, path, tlens, replies, pick, *sides)
+    assert torch.allclose(got, want, atol=2e-5), (got - want).abs().max()
+    other = replies.clone()
+    other[:, 1:] = _rand_tokens(G, K - 1)
+    again = net.forward_block(kv, plens + 1, path, tlens, other, pick, *sides)
+    first = pick % K == 0
+    assert torch.allclose(again[first], got[first], atol=2e-5)
+    assert not torch.allclose(again[~first], got[~first], atol=1e-3)
+    print("ok test_block")
+
+
 def test_bos_alignment(net):
     # Empty history: readout at index 0 == BOS hidden; encode_prefix with
     # lens=0 must hand back the same h_last that forward_full produces.
@@ -192,6 +223,7 @@ def main():
             test_kv_equivalence(net, fp16_pool=False)
             test_kv_equivalence(net, fp16_pool=True)
             test_bos_alignment(net)
+            test_block(net)
             test_scripted_roundtrip(net)
             test_history_use(net, uses_history=cls is Big2NetSeqAZ)
     assert SEQ_CAP >= 66
