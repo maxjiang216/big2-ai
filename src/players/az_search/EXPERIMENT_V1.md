@@ -1,3 +1,6 @@
+> **Superseded (2026-12-19).** The training data behind these conclusions was faulty: see
+> `worklog/CASE-STUDY-scrambled-labels.md`. Kept as a record; do not use it to decide what to try.
+
 # az_search self-play limit test (v1) — infrastructure, calibration, and results
 
 Status: **COMPLETE. gen1 blocker fixed; experiment ran. Verdict: self-play does NOT

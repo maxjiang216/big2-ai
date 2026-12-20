@@ -158,4 +158,4 @@ estimates after searching run about 15 points too high.
   read-only, not in git). Checksums of the datasets: `2026-12-19-web-cpu-search-rules/evidence.sha256`.
 - Buggy code: `git show 58ac25f^:src/datagen/az_seq_record.h`.
 - Original reasoning: `src/players/az_search/EXPERIMENT_V1.md`, `MEMORY_V1.md`,
-  `research/az_ii_2026-06-12.md`. Left unedited on purpose.
+  `research/az_ii_2026-06-12.md`. Unedited apart from a notice at the top.

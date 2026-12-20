@@ -1,3 +1,6 @@
+> **Superseded (2026-12-19).** The training data behind these conclusions was faulty: see
+> `worklog/CASE-STUDY-scrambled-labels.md`. Kept as a record; do not use it to decide what to try.
+
 # MEMORY_V1 — history-transformer rewrite of az_search
 
 Date: 2026-06-09. Branch: `az-search`. Commits: `45c611e`, `adc6d5b`, `da394db`.
