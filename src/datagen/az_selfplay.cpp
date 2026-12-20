@@ -82,6 +82,7 @@ static float g_skip = 0.01f;
 static bool g_blocks = false;
 static int g_block_min = 1;
 static bool g_broad = false;
+static float g_line_cut = 0.0f, g_move_cut = SearchConfig{}.move_cut, g_gap = SearchConfig{}.contender_gap;
 static float g_skip_moves = SearchConfig{}.skip_moves;
 
 
@@ -387,6 +388,9 @@ static void run_search_selfplay(NNEvaluator &nn, int total_games, int slots_n,
         sc.blocks = g_blocks;
         sc.block_min = g_block_min;
         sc.broad = g_broad;
+        sc.line_cut = g_line_cut;
+        sc.move_cut = g_move_cut;
+        sc.contender_gap = g_gap;
         sc.skip_moves = g_skip_moves;
         tr = std::make_unique<Search>(st, s.history, sc);
       } else {
@@ -641,6 +645,11 @@ int main(int argc, char **argv) {
   // --broad 1: the second phase opens all our moves after the likeliest replies, minus the
   // least likely --skip-moves of probability. Needs --depth2 1 --blocks 1.
   g_broad = std::atoi(arg(argc, argv, "--broad", "0"));
+  // --line-cut P: the second phase follows every line the opponent plays with probability
+  // P or more; --sims is then only a cap. See SearchConfig::line_cut.
+  g_line_cut = (float)std::atof(arg(argc, argv, "--line-cut", "0"));
+  g_move_cut = (float)std::atof(arg(argc, argv, "--move-cut", std::to_string(g_move_cut).c_str()));
+  g_gap = (float)std::atof(arg(argc, argv, "--gap", std::to_string(g_gap).c_str()));
   g_skip_moves = (float)std::atof(arg(argc, argv, "--skip-moves", std::to_string(g_skip_moves).c_str()));
   // gen0 bootstrap teacher: a registry policy (e.g. typed_search) plays self-play
   // and the NN imitates it. Empty -> uniform-random gen0 (only relevant when no

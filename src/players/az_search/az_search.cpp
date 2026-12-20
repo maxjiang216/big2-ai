@@ -528,6 +528,7 @@ Edge *Search::select_contender() {
 }
 
 bool Search::wants_more(int looks) {
+  if (settled_) return false;
   if (looks < cfg_.sims) return true;
   // Moves that wake up late in the second phase do not extend the budget.
   if (!cfg_.depth2 || root_->terminal || phase1_looks_ >= 0) return false;
@@ -559,6 +560,7 @@ void Search::ask(Edge &e, std::vector<EvalFeatures> &out) {
   out.push_back(features(c, std::move(path)));
   out.back().own_tokens = e.fused_pass ? 2 : 1;
   batch_.push_back(c);
+  if (cfg_.line_cut > 0.0f) batch_paths_.push_back(path_);
 }
 
 void Search::step_into(const Edge &e) {
@@ -619,9 +621,58 @@ void Search::ask_broad(std::vector<EvalFeatures> &out) {
   top->contender_looks += std::max<long>(1, (long)out.size());
 }
 
+void Search::step_back() {
+  const std::size_t before = path_tokens_.size();
+  const Node *child = path_.back();
+  path_.pop_back();
+  bool fused = false;
+  for (const Edge &e : path_.back()->edges) if (e.child == child) fused = e.fused_pass;
+  path_tokens_.resize(before - (fused ? 2 : 1));
+}
+
+void Search::walk_lines(double weight, double cut, std::vector<EvalFeatures> &out) {
+  Node *n = path_.back();
+  if (n->terminal || !n->expanded) return;
+  const bool ours = n->st.side == kUs;
+  float top = 0.0f;
+  if (ours) for (const Edge &e : n->edges) top = std::max(top, e.prior);
+  std::vector<Edge *> deeper;  // asked after this node's own group, which must be adjacent
+  for (Edge &e : n->edges) {
+    if (ours ? e.prior < std::min(cfg_.move_cut, top) : weight * e.prior < cut) continue;
+    if (!ours && MOVE_TO_CARDS[e.move_id][13] == n->st.opp_size) continue;  // value is known
+    if (e.child && e.child->expanded) deeper.push_back(&e);
+    else if (looks_ + (int)out.size() < cfg_.sims) ask(e, out);
+  }
+  if (ours) n->opened = true;
+  for (Edge *e : deeper) {
+    step_into(*e);
+    walk_lines(ours ? weight : weight * e->prior, cut, out);
+    step_back();
+  }
+}
+
+void Search::ask_lines(std::vector<EvalFeatures> &out) {
+  for (; stage_ < 3; ++stage_) {
+    float best = -1.0f;
+    for (const Edge &e : root_->edges)
+      if (finished(e)) best = std::max(best, e.child->value);
+    std::vector<Edge *> close;
+    for (Edge &e : root_->edges)
+      if (finished(e) && e.child->value >= best - cfg_.contender_gap) close.push_back(&e);
+    if (close.size() < 2) return;
+    for (Edge *e : close) {
+      step_into(*e);
+      walk_lines(1.0, cfg_.line_cut * (float)(4 >> stage_), out);
+      step_back();
+    }
+    if (!out.empty()) return;
+  }
+}
+
 std::vector<EvalFeatures> Search::select_looks() {
   std::vector<EvalFeatures> out;
   batch_.clear();
+  batch_paths_.clear();
   if (cfg_.depth2 && cfg_.blocks && root_->expanded && !root_->terminal) {
     path_.assign(1, root_);
     path_tokens_.clear();
@@ -643,6 +694,14 @@ std::vector<EvalFeatures> Search::select_looks() {
             continue;
           ask(e, out);
           expected -= (double)e.prior * (win - e.move_value);
+        }
+      } else if (!mv && cfg_.line_cut > 0.0f) {
+        if (phase1_looks_ < 0) phase1_looks_ = looks_;
+        ask_lines(out);
+        if (out.empty()) {
+          settled_ = true;
+          ++looks_;
+          return out;
         }
       } else if (!mv && cfg_.broad) {
         if (phase1_looks_ < 0) phase1_looks_ = looks_;
@@ -670,8 +729,22 @@ void Search::apply_looks(const std::vector<NetEval> &answers) {
     expand(batch_[i], answers.at(i));
     batch_[i]->N += 1;
   }
-  for (Node *n : path_) n->N += (long)batch_.size() - 1;
-  backup();  // counts the remaining one
+  if (batch_paths_.empty()) {
+    for (Node *n : path_) n->N += (long)batch_.size() - 1;
+    backup();  // counts the remaining one
+  } else {  // many parents: each of their lines, deepest positions first
+    std::vector<std::pair<std::size_t, Node *>> todo;
+    for (const auto &path : batch_paths_)
+      for (std::size_t d = 0; d < path.size(); ++d) {
+        path[d]->N += 1;
+        todo.push_back({d, path[d]});
+      }
+    std::sort(todo.begin(), todo.end(), [](const auto &a, const auto &b) {
+      return a.first != b.first ? a.first > b.first : std::less<Node *>()(a.second, b.second); });
+    todo.erase(std::unique(todo.begin(), todo.end()), todo.end());
+    for (auto &[d, n] : todo) recompute_value(n);
+    batch_paths_.clear();
+  }
   batch_.clear();
 }
 
@@ -938,7 +1011,10 @@ void Search::advance_root(const SearchState &true_next,
                           const std::vector<int> &new_history) {
   pending_ = nullptr;
   batch_.clear();
+  batch_paths_.clear();
   path_.clear();
+  stage_ = 0;
+  settled_ = false;
   looks_ = 0;
   phase1_looks_ = -1;
 

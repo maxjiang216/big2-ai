@@ -1,8 +1,13 @@
 #!/usr/bin/env bash
-# Train one net by self-play until it stops improving: PATIENCE generations in a row
-# that fail to beat the champion. A net is promoted when its share of swept deals (both games
+# Train one net by self-play until it stops improving. After PATIENCE generations in a row
+# that fail to beat the champion, later ones get twice the games, up to MAX_GAMES; the climb
+# ends when PATIENCE generations of MAX_GAMES fail too. A net is promoted when its share of swept deals (both games
 # won) has a Wilson lower bound > 0.5: the two games of a deal are not independent.
 # Resumable: run it again with the same OUT and it redoes only the unfinished generation.
+# Search everywhere: depth 2 with breadth, SIMS looks (SearchConfig::broad).
+# logs/OUT_progress.tsv has one line per generation: column -t -s $'\t' logs/OUT_progress.tsv
+# Every HEADROOM_EVERY generations the champion also plays itself with 1500 looks against
+# SIMS: a growing gain means that a better net makes more search worth its time.
 #   OUT=climb2_seq NET=seq FROM=climb_seq FROM_GEN=6 SEED=100000 scripts/run_climb.sh   # go on from a champion
 #   OUT=climb_nohist NET=nohist scripts/run_climb.sh                   # from typed_search games
 # Starting FROM a champion copies the net only: its old games are not trained on.
@@ -13,16 +18,22 @@ set -uo pipefail
 cd "$(dirname "$0")/.."
 export LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}:.venv/lib/python3.13/site-packages/nvidia/cu13/lib" OMP_NUM_THREADS=1 OMP_WAIT_POLICY=passive
 OUT=${OUT:?} NET=${NET:-seq} FROM=${FROM:-} FROM_GEN=${FROM_GEN:-0} PATIENCE=${PATIENCE:-3} MAX_GEN=${MAX_GEN:-40} SEED=${SEED:-0}
-GAMES=${GAMES:-20000} TEACHER_GAMES=${TEACHER_GAMES:-50000} EPOCHS=${EPOCHS:-10} LR=${LR:-1e-4} DEALS=${DEALS:-1500} CHAMP_DEALS=${CHAMP_DEALS:-3000}
+GAMES=${GAMES:-20000} MAX_GAMES=${MAX_GAMES:-80000} SIMS=${SIMS:-200} HEADROOM_EVERY=${HEADROOM_EVERY:-5} TEACHER_GAMES=${TEACHER_GAMES:-50000} EPOCHS=${EPOCHS:-10} LR=${LR:-1e-4} DEALS=${DEALS:-1500} CHAMP_DEALS=${CHAMP_DEALS:-3000}
 TEACHER_EPOCHS=${TEACHER_EPOCHS:-30}
-PY=.venv/bin/python CHAMP=models/${OUT}_champ.pt STATE=logs/$OUT.state
+PY=.venv/bin/python CHAMP=models/${OUT}_champ.pt STATE=logs/$OUT.state PROGRESS=logs/${OUT}_progress.tsv
+SEARCH="--fuser 0 --slots 2048 --device cuda" REF=models/az_seq_group.pt
 mkdir -p logs
+# The same net as models/az_seq.pt, saved with the entry point for shared rows.
+[[ -s $REF ]] || $PY -m scripts.reexport_seq models/az_seq.pt "$REF" || { echo "ABORT: no reference net"; exit 1; }
 
-match() {  # match A B SEED [DEALS]: prints the result; succeeds if A sweeps significantly more deals
-  echo "== $1 vs $2"
-  local r; r=$(bin/eval_az_match --model-a "$1" --model-b "$2" --deals "${4:-$DEALS}" --sims 200 --slots 2048 --seed "$3" 2>&1 | grep -E "A wins|[Ss]weep|SWEEPS")
+match() {  # match A B SEED [DEALS] [LOOKS OF A]: prints the result; succeeds if A sweeps significantly more deals
+  echo "== $1 vs $2${5:+, $5 looks against $SIMS}"
+  local r; r=$(bin/eval_az_match --model-a "$1" --model-b "$2" --deals "${4:-$DEALS}" --sims "${5:-$SIMS}" --sims-b "$SIMS" --seed "$3" $SEARCH \
+    --depth2-a 1 --depth2-b 1 --blocks-a 1 --blocks-b 1 --broad-a 1 --broad-b 1 2>&1 | grep -E "A wins|[Ss]weep|SWEEPS")
   [[ $r == *"A wins"*"sweeps: A="* ]] || { echo "ABORT: match failed"; exit 1; }
   echo "$r"
+  # For the progress table: win rate and deals swept, as 0.515 (138-94).
+  score=$(sed -nE 's/.*A wins [0-9]+ \/ [0-9]+ = ([0-9.]+).*/\1/p; s/^sweeps: A=([0-9]+) +B=([0-9]+).*/(\1-\2)/p' <<< "$r" | paste -sd' ')
   [[ $r == *"A SWEEPS significantly more than B"* ]]
 }
 train() {  # train OUTFILE ARGS...; writes OUTFILE only when finished
@@ -41,7 +52,8 @@ promote() {  # promote MODEL: the champion is either the old file or the complet
 
 if [[ ! -f $STATE ]]; then
   if [[ -n $FROM ]]; then
-    promote "models/${FROM}_champ.pt"
+    $PY -m scripts.reexport_seq "models/${FROM}_champ.pt" "models/${OUT}_start.pt" || { echo "ABORT: cannot load $FROM"; exit 1; }
+    promote "models/${OUT}_start.pt"
   else
     T=data/${OUT}_teacher
     bin/az_selfplay --teacher typed_search --games "$TEACHER_GAMES" --seed $((SEED + 9000)) \
@@ -49,13 +61,16 @@ if [[ ! -f $STATE ]]; then
     train "$CHAMP" --games-data ${T}_games.parquet --player-data ${T}_player.parquet --opp-data ${T}_opp.parquet --epochs "$TEACHER_EPOCHS"
     cp "$CHAMP" models/${OUT}_gen0.pt
   fi
-  echo "$((FROM_GEN + 1)) 0" > "$STATE"
+  echo "$((FROM_GEN + 1)) 0 $GAMES" > "$STATE"
+  printf 'gen\tgames\tminutes\tvs champion (swept)\tvs reference (swept)\tpromoted\t1500 looks (swept)\n' > "$PROGRESS"
 fi
-read -r g misses < "$STATE"
+read -r g misses games < "$STATE"
+games=${games:-$GAMES}
 while ((misses < PATIENCE && g <= MAX_GEN)); do
   d=data/${OUT}_gen$g m=models/${OUT}_gen$g.pt
-  echo "######## $OUT generation $g, $misses without progress  $(date '+%F %T')"
-  bin/az_selfplay --games "$GAMES" --sims 200 --slots 2048 --device cuda --seed $((SEED + 20000 + g)) --model "$CHAMP" \
+  echo "######## $OUT generation $g, $games games, $misses without progress  $(date '+%F %T')"
+  began=$SECONDS more_looks=-
+  bin/az_selfplay --games "$games" --sims "$SIMS" --depth2 1 --blocks 1 --broad 1 $SEARCH --seed $((SEED + 20000 + g)) --model "$CHAMP" \
     --player-out ${d}_player.parquet --opp-out ${d}_opp.parquet --games-out ${d}_games.parquet \
     --stats-out ${d}_stats.parquet || { echo "ABORT: self-play failed"; exit 1; }
   # Nothing is on the table at the start of a game, so nobody may open with a pass.
@@ -74,12 +89,22 @@ sys.exit(bad > 0 or not m)' ${d}_games.parquet || { echo "ABORT: illegal opening
     G+=(data/${OUT}_gen${i}_games.parquet); P+=(data/${OUT}_gen${i}_player.parquet); O+=(data/${OUT}_gen${i}_opp.parquet)
   done
   train "$m" --games-data "${G[@]}" --player-data "${P[@]}" --opp-data "${O[@]}" --mix-decay 0.5 --lr "$LR" --init "$CHAMP"
-  match "$m" models/az_seq.pt $((SEED + 40000 + g))
+  match "$m" "$REF" $((SEED + 40000 + g)); vs_ref=$score
   if match "$m" "$CHAMP" $((SEED + 30000 + g)) "$CHAMP_DEALS"; then
+    vs_champ=$score promoted=yes
     promote "$m"; misses=0; echo "PROMOTED gen$g"
   else
+    vs_champ=$score promoted=no
     misses=$((misses + 1)); echo "gen$g not promoted"
   fi
-  g=$((g + 1)); echo "$g $misses" > "$STATE"
+  if ((HEADROOM_EVERY > 0 && g % HEADROOM_EVERY == 0)); then
+    match "$CHAMP" "$CHAMP" $((SEED + 50000 + g)) "$DEALS" 1500; more_looks=$score
+  fi
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$g" "$games" $(((SECONDS - began + 30) / 60)) "$vs_champ" "$vs_ref" "$promoted" "$more_looks" >> "$PROGRESS"
+  if ((misses >= PATIENCE && games < MAX_GAMES)); then
+    games=$((games * 2 < MAX_GAMES ? games * 2 : MAX_GAMES)) misses=0
+    echo "no progress: $games games per generation from here on"
+  fi
+  g=$((g + 1)); echo "$g $misses $games" > "$STATE"
 done
 echo "CLIMB DONE: $OUT stopped before generation $g after $misses without progress"

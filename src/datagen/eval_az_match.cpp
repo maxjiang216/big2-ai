@@ -165,6 +165,15 @@ int main(int argc, char **argv) {
   const std::string skip_moves = std::to_string(SearchConfig{}.skip_moves);
   const float skip_moves_a = (float)std::atof(arg(argc, argv, "--skip-moves-a", skip_moves.c_str()));
   const float skip_moves_b = (float)std::atof(arg(argc, argv, "--skip-moves-b", skip_moves.c_str()));
+  // Second phase by line probability (SearchConfig::line_cut); --sims is then a cap.
+  auto num = [&](const char *key, float def) {
+    return (float)std::atof(arg(argc, argv, key, std::to_string(def).c_str()));
+  };
+  const float line_cut_a = num("--line-cut-a", 0.0f), line_cut_b = num("--line-cut-b", 0.0f);
+  const float move_cut_a = num("--move-cut-a", SearchConfig{}.move_cut);
+  const float move_cut_b = num("--move-cut-b", SearchConfig{}.move_cut);
+  const float gap_a = num("--gap-a", SearchConfig{}.contender_gap);
+  const float gap_b = num("--gap-b", SearchConfig{}.contender_gap);
   const int block_min = std::atoi(arg(argc, argv, "--block-min", "1"));
   const int slots_n = std::atoi(arg(argc, argv, "--slots", "512"));
   const unsigned base_seed = (unsigned)std::strtoul(arg(argc, argv, "--seed", "42"), nullptr, 10);
@@ -358,6 +367,9 @@ int main(int argc, char **argv) {
                 sc.blocks = useA ? blocks_a : blocks_b;
                 sc.block_min = block_min;
                 sc.broad = useA ? broad_a : broad_b;
+                sc.line_cut = useA ? line_cut_a : line_cut_b;
+                sc.move_cut = useA ? move_cut_a : move_cut_b;
+                sc.contender_gap = useA ? gap_a : gap_b;
                 sc.skip_moves = useA ? skip_moves_a : skip_moves_b;
                 return sc;
               }());

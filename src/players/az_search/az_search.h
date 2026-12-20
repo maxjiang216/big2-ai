@@ -88,6 +88,16 @@ struct SearchConfig {
   // broad: our least likely moves, up to this much probability in total, are not
   // looked at, at positions below the root.
   float skip_moves = 0.05f;
+  // Second phase by importance instead of by count, needs `blocks`; replaces `broad`.
+  // A line counts with the product of the opponent's reply probabilities along it (our
+  // own moves are free choices). Every reply on a line of at least `line_cut` is looked
+  // at, and after it all our moves of at least `move_cut`, until no such line is left:
+  // forced lines go deep, open positions stay wide. `sims` is only a safety cap.
+  // 0: off. Done at 4x, 2x, then 1x line_cut, each time only for root moves within
+  // `contender_gap` of the best; a lone leader ends the search.
+  float line_cut = 0.0f;
+  float move_cut = 0.02f;
+  float contender_gap = 0.10f;
   int reply_group = 8;  // broad: most replies asked for together below the first phase
 };
 
@@ -240,7 +250,11 @@ private:
   // the game is over there; step_into() makes that child the end of the path.
   void ask(Edge &e, std::vector<EvalFeatures> &out);
   void step_into(const Edge &e);
+  void step_back();  // undoes step_into()
   void ask_broad(std::vector<EvalFeatures> &out);  // one second-phase step
+  // line_cut: everything that can be asked now, for all lines at once.
+  void ask_lines(std::vector<EvalFeatures> &out);
+  void walk_lines(double weight, double cut, std::vector<EvalFeatures> &out);
   void backup();
   void release(Node *n);  // frees n and its whole (detached) subtree
 
@@ -253,7 +267,10 @@ private:
   Node *pending_ = nullptr;                      // leaf awaiting apply_eval
   std::vector<Node *> batch_;                    // leaves awaiting apply_looks, all
                                                  // children of path_.back()
+  std::vector<std::vector<Node *>> batch_paths_;  // line_cut: root..parent of each
   std::vector<Node *> path_;                     // root..leaf for current sim
+  int stage_ = 0;                                // line_cut: 0, 1, 2 for 4x, 2x, 1x
+  bool settled_ = false;                         // line_cut: no line left to look at
   std::vector<int> history_;                     // game start -> root (prefix)
   std::vector<int> path_tokens_;                 // root -> current leaf tokens
   int looks_ = 0;                                // selections since advance_root

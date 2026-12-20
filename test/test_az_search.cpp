@@ -1005,6 +1005,59 @@ void test_group_requests(bool broad) {
   assert(groups > 100 && passes > 0 && (opened > 1000) == broad);
 }
 
+// line_cut: once the search settles, every line of enough probability below the moves
+// still in the running has been looked at, with all our likely moves, and values add up.
+void test_line_cut() {
+  std::mt19937 rng(31);
+  int settled = 0, lines = 0, deep = 0;
+  for (int i = 0; i < 200; ++i) {
+    const SearchState root = random_position(rng);
+    if (compute_legal_moves(root.our_hand, Move(root.last_move)).size() < 2 ||
+        az_definitive_move(root, true)) continue;
+    HashEval ev;
+    SearchConfig cfg{1.5f, 20000, 0, false};
+    cfg.depth2 = cfg.blocks = true;
+    cfg.line_cut = 0.05f;
+    cfg.skip_replies = 0.0f;
+    cfg.move_cut = 0.1f;
+    Search s(root, {}, cfg);
+    s.run(ev);
+    if (s.looks() >= cfg.sims) continue;
+    ++settled;
+    const Node *r = s.root_node();
+    std::vector<const Node *> close;
+    for (const Edge &e : r->edges) {
+      if (!e.child || !e.child->expanded || e.child->value < r->value - cfg.contender_gap) continue;
+      bool paused = false;  // by the first phase: not followed
+      if (!e.child->terminal && e.child->st.side == kOpp)
+        for (const Edge &x : e.child->edges)
+          paused |= !(x.child && x.child->expanded) && MOVE_TO_CARDS[x.move_id][13] != e.child->st.opp_size;
+      if (!paused) close.push_back(e.child);
+    }
+    std::function<void(const Node *, double, int, bool)> check = [&](const Node *n, double w, int d, bool full) {
+      if (n->terminal) return;
+      assert(n->expanded);
+      double avg = 0.0, best = -1.0;
+      float top = 0.0f;
+      for (const Edge &e : n->edges) top = std::max(top, e.prior);
+      for (const Edge &e : n->edges) {
+        const bool seen = e.child && e.child->expanded, us = n->st.side == kUs;
+        const double next = us ? w : w * e.prior;
+        const bool must = full && (us ? e.prior >= std::min(cfg.move_cut, top) : next >= cfg.line_cut) &&
+                          (us || MOVE_TO_CARDS[e.move_id][13] != n->st.opp_size);
+        if (must) { assert(seen); ++lines; deep += d >= 4; }
+        avg += e.prior * (seen ? e.child->value : e.move_value);
+        if (seen) best = std::max(best, (double)e.child->value);
+        if (seen) check(e.child, next, d + 1, must);
+      }
+      const double want = n->st.side == kOpp ? avg : best >= 0.0 ? best : n->nn_value;
+      assert(std::abs(n->value - want) < 1e-4);
+    };
+    for (const Node *c : close) check(c, 1.0, 1, close.size() > 1);
+  }
+  assert(settled > 50 && lines > 1000 && deep > 100);
+}
+
 }  // namespace
 
 void run_az_search_tests() {
@@ -1015,6 +1068,7 @@ void run_az_search_tests() {
   test_depth2_budget_and_reuse(true, true);
   test_group_requests(false);
   test_group_requests(true);
+  test_line_cut();
   test_head_dims();
   test_opp_index_mapping();
   test_player_factored_head();
