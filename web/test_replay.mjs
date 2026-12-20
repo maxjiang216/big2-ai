@@ -32,9 +32,9 @@ function randomHand(n) {
 // Labels: all distinct, and spot checks of each family.
 assert.equal(new Set(tbl.moves.map(moveLabel)).size, tbl.numMoves);
 const labelOf = (combo, rank, aux) => moveLabel(tbl.moves[tbl.moveIdFor(combo, rank, aux)]);
-assert.equal(labelOf(6, 6, 0), 'Straight 2–6');
-assert.equal(labelOf(14, 15, 0), 'Straight 3–2');
-assert.equal(labelOf(15, 4, 0), 'Sisters 33–44');
+assert.equal(labelOf(6, 6, 0), 'Straight 2-6');
+assert.equal(labelOf(14, 15, 0), 'Straight 3-2');
+assert.equal(labelOf(15, 4, 0), 'Sisters 33-44');
 assert.equal(labelOf(4, 14, 3), 'Full house AAA+33');
 assert.equal(labelOf(2, 10, 0), 'Pair 10 10');
 assert.equal(labelOf(5, 14, 0), 'Bomb AAA');

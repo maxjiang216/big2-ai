@@ -438,6 +438,17 @@ export class Search {
   //           'solver'     exact opponent-has-1-card solver picked it
   //           'only-move'  nothing else is legal
   //           'search'     most-visited move of the tree search
+  // A series value at node n turned back into a chance of winning this hand:
+  // the inverse of the conversion applyEval does. Exact for a net estimate at n;
+  // for a backed-up value it is an approximation (children have other ranges).
+  handChance(n, v) {
+    if (v === null || v === undefined) return null;
+    if (!this.seriesTable) return v;
+    const w = this.winValue(n.st), l = this.lossValue(n.st);
+    if (w - l < 1e-9) return v >= w ? 1 : 0;
+    return Math.min(1, Math.max(0, (v - l) / (w - l)));
+  }
+
   explain() {
     const n = this.root;
     const moveId = this.bestMove();
@@ -456,17 +467,21 @@ export class Search {
         prior: e.prior,
         visits: edgeN(e),
         value: seen ? c.value : null,
+        handValue: seen ? this.handChance(c, c.value) : null,
         noReply: e.fusedPass,          // opponent provably could not respond
         replies: !oppToMove ? [] : c.edges.map((r) => ({
           moveId: r.moveId,            // most likely member of the class
           prob: r.prior,
           value: (r.child && r.child.expanded) ? r.child.value : r.moveValue,
+          handValue: (r.child && r.child.expanded) ? this.handChance(r.child, r.child.value)
+                                                   : this.handChance(c, r.moveValue),
           members: r.members.map((id, i) => ({ moveId: id, prob: r.memberProbs[i] })),
         })).sort((a, b) => b.prob - a.prob),
         line: seen ? this.principalLine(c) : [],
       };
     }).sort((a, b) => b.visits - a.visits || b.prior - a.prior);
 
-    return { moveId, reason, sims: this.sims, netValue: n.nnValue, value: n.value, candidates };
+    return { moveId, reason, sims: this.sims, netValue: n.nnValue, value: n.value,
+             handNet: this.handChance(n, n.nnValue), handValue: this.handChance(n, n.value), candidates };
   }
 }
