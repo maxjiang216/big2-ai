@@ -74,6 +74,9 @@ questioned it) and then missing forced passes (a real bug, but not the main one)
 
 ## How it was found
 
+0. It started with one ordinary game. The user asked for a replay view of the CPU's estimates,
+   played a hand, and thought its choices looked odd. They had wanted such a view for a while but
+   expected it would take a lot of combing to find subtle issues.
 1. The user did not accept the plateau as an answer: they could usually beat the CPU, and said
    that good calculation should beat instinct "or else it's not really training anything".
 2. Asked to measure opponent prediction, a test showed passes expected 15%, real 35%. That was
@@ -87,6 +90,7 @@ The decisive number came from a group whose right answer was known in advance.
 
 ## Lessons
 
+- Look at the model's estimates on a few real examples early. It is cheap, and here it started everything.
 - For every training target, find a subset where the right answer is certain, and assert it.
 - Check labels against an independent record of the outcome, not against their own average.
 - A loss equal to blind guessing means "suspect the labels" before "the problem is hard".
