@@ -1,4 +1,4 @@
-# C++ tests (make test_core) + Python formatting (black --check).
+# C++ tests (make test_core) + web rule/search tests (Node) + Python formatting (black --check).
 name: CI
 
 on:
@@ -38,3 +38,20 @@ jobs:
         run: |
           make test_core
           ./bin/test_core
+
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Run web tests (no model or npm packages needed)
+        working-directory: web
+        run: |
+          node test_rules.mjs
+          node test_value_scale.mjs
+          node test_replay.mjs
+          node test_opp1.mjs

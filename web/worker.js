@@ -7,8 +7,11 @@
  *   outputs: value [1,1],  policy [1,138],  behavior [1,458],  qa [1,458]
  *   sides = [oppSize/16, ourSize/16, ownerToMove?1:0, 0, 0]   (series pts = 0)
  *
- * Message in : { type:'move', hand:[13], discard:[13], oppCount, lastMove, history:[ids], sims? }
- * Message out: { type:'move', moveId }   |   { type:'ready' }   |   { type:'error', error }
+ * Message in : { type:'move', reqId, hand:[13], discard:[13], oppCount, lastMove, history:[ids], sims? }
+ *              { type:'cancel', reqId }   abandon a queued or running search
+ * Message out: { type:'move', reqId, moveId, info }   (info = Search.explain())
+ *              { type:'progress', reqId, done, total }
+ *              { type:'ready' }   |   { type:'error', reqId?, error }
  */
 import * as ort from 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.min.mjs';
 import { MoveTable, kPASS, kUs } from './engine.js';
@@ -21,6 +24,7 @@ const MODEL_URL = new URL('./model.onnx', import.meta.url).href;
 const MOVES_URL = new URL('./az_moves.json', import.meta.url).href;
 const SERIES_URL = new URL('./series_v_gen5.json', import.meta.url).href;
 const DEFAULT_SIMS = 100;
+const SEQ_CAP = 65;       // longest token sequence model.onnx accepts
 const PTS_NORM = 50.0;   // kPtsNorm / kSeriesTarget (matches the training pipeline)
 
 let tbl = null;
@@ -40,8 +44,11 @@ const ready = init();
 
 // Run one leaf evaluation through ONNX. feat from Search.selectLeaf().
 async function evalLeaf(feat) {
-  const T = feat.tokens.length;
-  const tokens = BigInt64Array.from(feat.tokens.map((x) => BigInt(x)));
+  // Very long hands / deep searches can outgrow the net's position table, which
+  // throws; keep the most recent moves instead.
+  const recent = feat.tokens.slice(-SEQ_CAP);
+  const T = recent.length;
+  const tokens = BigInt64Array.from(recent.map((x) => BigInt(x)));
   const hand = new Float32Array(48);
   const oppmax = new Float32Array(48);
   tbl.encodeExact(feat.ourHand, hand, 0);
@@ -76,29 +83,42 @@ async function chooseMove(msg) {
     oppPts: msg.oppPts | 0,  // human opponent series points
   };
   const search = new Search(tbl, root, msg.history || [], {
-    sims: msg.sims || DEFAULT_SIMS, training: false, seriesTable,
+    sims: msg.sims || DEFAULT_SIMS, training: false, seriesTable, convertNet: true,
   });
   const sims = msg.sims || DEFAULT_SIMS;
   for (let i = 0; i < sims; ++i) {
+    if (cancelled.has(msg.reqId)) throw new Error('cancelled');
+    if (i > 0 && i % 50 === 0)
+      self.postMessage({ type: 'progress', reqId: msg.reqId, done: i, total: sims });
     const req = search.selectLeaf();
     if (req) search.applyEval(await evalLeaf(req.feat));
   }
   search.finalize();
-  return search.bestMove();
+  return search.explain();
+}
+
+// Searches run strictly one at a time: an ONNX session cannot run concurrently,
+// and a replay analysis may still be going when the next hand asks for a move.
+const cancelled = new Set();
+let queue = Promise.resolve();
+
+async function runMove(msg) {
+  try {
+    await ready;
+    const info = await chooseMove(msg);
+    self.postMessage({ type: 'move', moveId: info.moveId, info, reqId: msg.reqId });
+  } catch (e) {
+    self.postMessage({ type: 'error', reqId: msg.reqId, error: String(e && e.stack || e) });
+  } finally {
+    cancelled.delete(msg.reqId);
+  }
 }
 
 self.onmessage = async (ev) => {
   const msg = ev.data;
-  try {
-    await ready;
-    if (msg.type === 'ping') { self.postMessage({ type: 'ready' }); return; }
-    if (msg.type === 'move') {
-      const moveId = await chooseMove(msg);
-      self.postMessage({ type: 'move', moveId, reqId: msg.reqId });
-    }
-  } catch (e) {
-    self.postMessage({ type: 'error', error: String(e && e.stack || e) });
-  }
+  if (msg.type === 'move') { queue = queue.then(() => runMove(msg)); return; }
+  if (msg.type === 'cancel') { cancelled.add(msg.reqId); return; }
+  if (msg.type === 'ping') { await ready; self.postMessage({ type: 'ready' }); }
 };
 
 ready.then(() => self.postMessage({ type: 'ready' }))

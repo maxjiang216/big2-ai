@@ -1,4 +1,8 @@
 'use strict';
+import { createReplay } from './replay.js';
+import {
+  numToIdx, idxToNum, countsFromCards, sortHand, playType, validPlay,
+} from './rules.js';
 
 // ─── State ────────────────────────────────────────────────────────────────────
 const state = {
@@ -24,25 +28,11 @@ const state = {
   moveHistory: [],
   /** Move id of the current trick's last play (kPASS/0 = lead position). */
   lastMoveId: 0,
+  /** Every turn of the current/last hand, for the post-game replay. */
+  plies: [],
 };
 
-// ─── Engine rank mapping ────────────────────────────────────────────────────
-// Engine rank order: index 0='3' … 7='10', 8='J', 9='Q', 10='K', 11='A', 12='2'.
-function numToIdx(n) {
-  if (n === 1) return 11;  // Ace
-  if (n === 2) return 12;  // deuce
-  return n - 3;            // 3..13 -> 0..10
-}
-function idxToNum(i) {
-  if (i === 11) return 1;
-  if (i === 12) return 2;
-  return i + 3;
-}
-function countsFromCards(cards) {
-  const c = new Array(13).fill(0);
-  for (const card of cards) c[numToIdx(card.number)]++;
-  return c;
-}
+const replay = createReplay({ Big2, makeCardEl });
 
 // ─── Card Utilities ───────────────────────────────────────────────────────────
 function rankLabel(n) {
@@ -60,188 +50,6 @@ function suitSymbol(s) {
 
 function isRed(suit) {
   return suit === '1' || suit === '3';
-}
-
-// ─── Game Logic ───────────────────────────────────────────────────────────────
-
-// Returns true if rank a strictly beats rank b in Big 2 order (3 < 4 < … < K < A < 2)
-function trumps(a, b) {
-  if (a === b) return false;
-  if (a === 2) return true;
-  if (a === 1) return b !== 2 && b !== 1;
-  if (b === 2 || b === 1) return false;
-  return a > b;
-}
-
-// Position in straight order: 3→1, 4→2, …, K→11, A→12, 2→13
-function straightPos(n) {
-  if (n >= 3) return n - 2;
-  if (n === 1) return 12;
-  return 13; // 2
-}
-
-// Sort hand ascending in Big 2 order (3 first, 2 last); returns a new array
-function sortHand(lst) {
-  const sorted = [...lst];
-  for (let i = sorted.length - 1; i > 0; i--) {
-    for (let j = 0; j < i; j++) {
-      if (trumps(sorted[j].number, sorted[j + 1].number)) {
-        [sorted[j], sorted[j + 1]] = [sorted[j + 1], sorted[j]];
-      }
-    }
-  }
-  return sorted;
-}
-
-function allSame(lst) {
-  return lst.every(c => c.number === lst[0].number);
-}
-
-function isAceBomb(lst) {
-  return lst.length === 3 && lst.every(c => c.number === 1);
-}
-
-// Returns top-card number if sorted cards form a valid straight (length ≥ 5), else null.
-// Handles normal consecutive order and 2 used as a low card (2,3,4,5,6).
-// A,2,3,4,5 is INVALID per the rules.
-function checkStraight(sorted) {
-  const n = sorted.length;
-  if (n < 5) return null;
-
-  // Case 1: normal consecutive in straight-position order
-  let ok = true;
-  for (let i = 1; i < n; i++) {
-    if (straightPos(sorted[i].number) !== straightPos(sorted[i - 1].number) + 1) {
-      ok = false;
-      break;
-    }
-  }
-  if (ok) return sorted[n - 1].number;
-
-  // Case 2: 2 used as low card → sorted = [3, 4, …, k, 2]
-  // A,2,3,4,5 is excluded here because A cannot precede 2 in a low-2 straight.
-  if (sorted[n - 1].number === 2) {
-    let lowOk = true;
-    for (let i = 0; i < n - 1; i++) {
-      if (sorted[i].number !== i + 3) { lowOk = false; break; }
-    }
-    if (lowOk) return sorted[n - 2].number; // rank = highest non-2 card
-  }
-  return null;
-}
-
-// Returns rank of top pair if sorted cards form `pairs` consecutive pairs, else null.
-function checkDoubleStraight(sorted, pairs) {
-  const n = sorted.length;
-  if (n !== pairs * 2) return null;
-  for (let i = 0; i < n; i += 2) {
-    if (sorted[i].number !== sorted[i + 1].number) return null;
-  }
-  for (let i = 2; i < n; i += 2) {
-    if (straightPos(sorted[i].number) !== straightPos(sorted[i - 2].number) + 1) return null;
-  }
-  return sorted[n - 2].number;
-}
-
-// Returns rank of top triple if sorted cards form `triples` consecutive triples, else null.
-// Triple Ace = bomb, so it may not appear in a triple straight.
-function checkTripleStraight(sorted, triples) {
-  const n = sorted.length;
-  if (n !== triples * 3) return null;
-  for (let i = 0; i < n; i += 3) {
-    if (sorted[i].number !== sorted[i + 1].number || sorted[i + 1].number !== sorted[i + 2].number) return null;
-    if (sorted[i].number === 1) return null; // triple ace is a bomb
-  }
-  for (let i = 3; i < n; i += 3) {
-    if (straightPos(sorted[i].number) !== straightPos(sorted[i - 3].number) + 1) return null;
-  }
-  return sorted[n - 1].number;
-}
-
-// Returns the rank of the triple if sorted 5-card hand is a full house, else null.
-function checkFullHouse(sorted) {
-  if (sorted.length !== 5) return null;
-  // aaabb – triple at 0-2, pair at 3-4
-  if (sorted[0].number === sorted[1].number && sorted[1].number === sorted[2].number &&
-      sorted[3].number === sorted[4].number && sorted[0].number !== sorted[3].number &&
-      sorted[0].number !== 1) {
-    return sorted[0].number;
-  }
-  // aabbb – pair at 0-1, triple at 2-4
-  if (sorted[0].number === sorted[1].number &&
-      sorted[2].number === sorted[3].number && sorted[3].number === sorted[4].number &&
-      sorted[0].number !== sorted[2].number && sorted[2].number !== 1) {
-    return sorted[2].number;
-  }
-  return null;
-}
-
-// Returns [type, length, rank]:
-//   0 = fresh/empty  1 = single/straight  2 = pair/sisters
-//   3 = triple/triple-straight  4 = bomb  5 = full house
-//   [-1,-1,-1] = invalid selection
-function playType(lst) {
-  const sorted = sortHand(lst);
-  const n = sorted.length;
-
-  if (n === 0) return [0, 0, 0];
-  if (n === 1) return [1, 1, sorted[0].number];
-
-  if (n === 2) {
-    if (sorted[0].number === sorted[1].number) return [2, 1, sorted[0].number];
-    return [-1, -1, -1];
-  }
-
-  if (n === 3) {
-    if (allSame(sorted)) {
-      return sorted[0].number === 1 ? [4, 0, 1] : [3, 1, sorted[0].number];
-    }
-    return [-1, -1, -1];
-  }
-
-  if (n === 4) {
-    if (allSame(sorted)) return [4, 0, sorted[0].number]; // 4-of-a-kind bomb
-    // A-bomb with one add-on: [x,A,A,A] or [A,A,A,2]
-    if (isAceBomb(sorted.slice(0, 3)) || isAceBomb(sorted.slice(1, 4))) return [4, 1, 1];
-    const ds = checkDoubleStraight(sorted, 2);
-    if (ds !== null) return [2, 2, ds];
-    return [-1, -1, -1];
-  }
-
-  if (n === 5) {
-    // 4-of-a-kind bomb with one add-on
-    if (allSame(sorted.slice(0, 4))) return [4, 1, sorted[0].number];
-    if (allSame(sorted.slice(1, 5))) return [4, 1, sorted[1].number];
-    const s = checkStraight(sorted);
-    if (s !== null) return [1, 5, s];
-    const fh = checkFullHouse(sorted);
-    if (fh !== null) return [5, 0, fh];
-    return [-1, -1, -1];
-  }
-
-  // n >= 6: check straight, then sisters, then triple straight
-  const s = checkStraight(sorted);
-  if (s !== null) return [1, n, s];
-  if (n % 2 === 0) {
-    const ds = checkDoubleStraight(sorted, n / 2);
-    if (ds !== null) return [2, n / 2, ds];
-  }
-  if (n % 3 === 0) {
-    const ts = checkTripleStraight(sorted, n / 3);
-    if (ts !== null) return [3, n / 3, ts];
-  }
-  return [-1, -1, -1];
-}
-
-// Returns true if the play described by `type` is legal given the current trick.
-function validPlay(type) {
-  if (type[0] === -1) return false;
-  if (type[0] === 0) return false;   // empty selection is not a play (use Pass)
-  const ct = state.currType;
-  if (ct[0] === 0) return true;                                                        // fresh trick
-  if (ct[0] === type[0] && ct[1] === type[1] && trumps(type[2], ct[2])) return true;  // same type+len, higher rank
-  if (type[0] === 4 && !(ct[0] === 4 && !trumps(type[2], ct[2]))) return true;        // bomb beats non-bomb or lower bomb
-  return false;
 }
 
 function getPlay() {
@@ -345,18 +153,43 @@ function cardsShortString(cards) {
   return s;
 }
 
+// Snapshots the position a move is about to be made from. `info` is the CPU
+// search's reasoning (absent for the human's turns).
+function recordPly(who, moveId, played, info) {
+  const copy = cards => cards.map(c => ({ number: c.number, suit: c.suit }));
+  state.plies.push({
+    who, moveId,
+    played: copy(played),
+    playerHand: copy(state.player),
+    cpuHand: copy(state.cpu),
+    trick: copy(state.current),
+    discard: state.discard.slice(),
+    lastMove: state.lastMoveId,
+    history: state.moveHistory.slice(),
+    playerPts: state.playerScore,
+    cpuPts: state.cpuScore,
+    info: info || null,
+  });
+}
+
+function openReplay() {
+  replay.open(state.plies, state.gameResult);
+}
+
 // Commits the currently-selected cards for the given player, updates state.
-function playCurrent(isPlayer) {
+function playCurrent(isPlayer, info) {
   const hand      = isPlayer ? state.player : state.cpu;
   const played    = hand.filter(c => c.selected);
   const remaining = hand.filter(c => !c.selected);
+
+  const moveId = Big2.moveIdForCards(countsFromCards(played));
+  recordPly(isPlayer ? 'player' : 'cpu', moveId, played, info);
 
   played.forEach(c => { c.selected = false; state.discard[numToIdx(c.number)]++; });
   state.current  = played;
   state.currType = playType(played);
 
   // Track the move-id sequence for the NN (this play becomes the new trick).
-  const moveId = Big2.moveIdForCards(countsFromCards(played));
   state.moveHistory.push(moveId);
   state.lastMoveId = moveId;
 
@@ -396,7 +229,7 @@ function selectCpuCards(cards) {
 
 // Asks the AZ worker (ONNX + MCTS) for the CPU's move and applies it.
 async function cpuChoose() {
-  const moveId = await Big2.selectMove({
+  const info = await Big2.selectMove({
     hand: countsFromCards(state.cpu),
     discard: state.discard.slice(),
     oppCount: state.player.length,
@@ -405,10 +238,12 @@ async function cpuChoose() {
     myPts: state.cpuScore,      // series-aware net: CPU's own points
     oppPts: state.playerScore,  // human opponent's points
   });
+  const moveId = info.moveId;
 
   if (moveId === Big2.kPASS || !selectCpuCards(Big2.cardsForMove(moveId))) {
     // Pass: trick ends, the player (who led last) leads next.
     state.cpu.forEach(c => { c.selected = false; });
+    recordPly('cpu', Big2.kPASS, [], info);
     state.moveHistory.push(Big2.kPASS);
     state.lastMoveId = Big2.kPASS;
     pushHistory('cpu', 'CPU passed');
@@ -417,7 +252,7 @@ async function cpuChoose() {
     state.turn     = true;
     return;
   }
-  playCurrent(false);
+  playCurrent(false, info);
 }
 
 // ─── Rendering ────────────────────────────────────────────────────────────────
@@ -537,6 +372,7 @@ function renderBoard() {
   const clearBtn  = document.getElementById('clear-btn');
   const rulesBtn  = document.getElementById('rules-btn');
   const resultBtn = document.getElementById('result-btn');
+  document.getElementById('replay-btn').style.display = reviewing ? '' : 'none';
   [playBtn, passBtn, clearBtn, rulesBtn].forEach(b => {
     b.style.display = reviewing ? 'none' : '';
   });
@@ -634,8 +470,10 @@ function renderOverlay() {
           ? `<button id="series-result-btn" class="btn btn-green">Series Result</button>`
           : `<button id="next-game-btn" class="btn btn-green">Next Game</button>
              <button id="new-series-btn" class="btn btn-gray">New Series</button>`}
+        <button id="replay-btn-over" class="btn btn-indigo">Replay hand</button>
       </div>
     `;
+    document.getElementById('replay-btn-over').addEventListener('click', openReplay);
     if (r.seriesWon) {
       document.getElementById('series-result-btn').addEventListener('click', () => {
         state.gamePhase = 'series-over';
@@ -657,8 +495,10 @@ function renderOverlay() {
       </div>
       <div class="overlay-btns">
         <button id="new-series-btn2" class="btn btn-green">New Series</button>
+        <button id="replay-btn-series" class="btn btn-indigo">Replay last hand</button>
       </div>
     `;
+    document.getElementById('replay-btn-series').addEventListener('click', openReplay);
     document.getElementById('new-series-btn2').addEventListener('click', newSeries);
   }
 }
@@ -767,6 +607,7 @@ function startGame() {
   state.history     = [];
   state.moveHistory = [];
   state.lastMoveId  = 0;
+  state.plies       = [];
   pushHistory('system', state.turn ? 'New hand — your lead.' : 'New hand — CPU leads.');
   renderAll();
   if (!state.turn) {
@@ -796,7 +637,7 @@ async function runCpuTurn() {
 document.getElementById('play-btn').addEventListener('click', () => {
   if (!state.turn || state.gamePhase !== 'play') return;
   const type = getPlay();
-  if (validPlay(type)) {
+  if (validPlay(type, state.currType)) {
     state.invalidMove = false;
     playCurrent(true);
     renderAll();
@@ -816,6 +657,7 @@ document.getElementById('play-btn').addEventListener('click', () => {
 
 document.getElementById('pass-btn').addEventListener('click', () => {
   if (!state.turn || state.currType[0] === 0 || state.gamePhase !== 'play') return;
+  recordPly('player', Big2.kPASS, []);
   state.moveHistory.push(Big2.kPASS);
   state.lastMoveId = Big2.kPASS;
   pushHistory('player', 'You passed');
@@ -841,13 +683,15 @@ document.getElementById('result-btn').addEventListener('click', () => {
   renderAll();
 });
 
+document.getElementById('replay-btn').addEventListener('click', openReplay);
+
 document.getElementById('history-clear-btn').addEventListener('click', () => {
   state.history = [];
   renderHistory();
 });
 
 document.addEventListener('keydown', e => {
-  if (state.showRules) return;
+  if (state.showRules || replay.isOpen()) return;  // replay has its own keys
   if (state.gamePhase === 'review' && (e.key === ' ' || e.key === 'Enter')) {
     e.preventDefault();
     document.getElementById('result-btn').click();

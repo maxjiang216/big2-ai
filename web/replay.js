@@ -1,0 +1,388 @@
+'use strict';
+// Post-game replay: step through a finished hand with both hands face up and
+// see what the CPU's search was thinking at each of its turns. Positions can be
+// re-searched with a bigger budget, and the human's turns can be analysed too.
+//
+// Takes the plies recorded by cardgame.js; each CPU ply carries the
+// Search.explain() summary (mcts.js) that actually produced the move.
+
+const DEEP_SIMS = 1000;
+const ROWS = 8;          // candidate moves shown before "show all"
+
+const RANKS = ['3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K', 'A', '2'];
+// Engine rank value (3..15; 2 = the deuce played low in a straight) -> label.
+const rankName = (v) => (v === 2 ? '2' : RANKS[v - 3]);
+
+const times = (r, n) => new Array(n).fill(r).join(r === '10' ? ' ' : '');   // '99', '10 10'
+
+/** Human-readable name for a move-table record. */
+export function moveLabel(mv) {
+  const r = rankName(mv.rank);
+  const run = (per) => {
+    const low = rankName(mv.rank - mv.total / per + 1);
+    return `${times(low, per)}–${times(r, per)}`;
+  };
+  if (mv.combo === 0) return 'Pass';
+  if (mv.combo === 1) return `Single ${r}`;
+  if (mv.combo === 2) return `Pair ${times(r, 2)}`;
+  if (mv.combo === 3) return `Triple ${times(r, 3)}`;
+  if (mv.combo === 4) return `Full house ${times(r, 3)}+${times(rankName(mv.aux), 2)}`;
+  if (mv.combo === 5) {
+    const bare = mv.aux ? mv.total - 1 : mv.total;
+    return `Bomb ${times(r, bare)}${mv.aux ? '+' + rankName(mv.aux) : ''}`;
+  }
+  if (mv.combo <= 14) return `Straight ${run(1)}`;
+  if (mv.combo <= 21) return `Sisters ${run(2)}`;
+  return `Triple straight ${run(3)}`;
+}
+
+/**
+ * Probability the search gave to the reply that was actually made, or null if
+ * the chosen move's replies were never explored.
+ */
+export function probOfReply(candidate, moveId) {
+  for (const r of candidate.replies)
+    for (const m of r.members) if (m.moveId === moveId) return m.prob;
+  return null;
+}
+
+/** Search request for the player to move at `ply`, using only what they knew. */
+export function requestForPly(ply, sims) {
+  const cpu = ply.who === 'cpu';
+  const hand = new Array(13).fill(0);
+  for (const c of cpu ? ply.cpuHand : ply.playerHand)
+    hand[c.number === 1 ? 11 : c.number === 2 ? 12 : c.number - 3]++;
+  return {
+    hand,
+    discard: ply.discard,
+    oppCount: (cpu ? ply.playerHand : ply.cpuHand).length,
+    lastMove: ply.lastMove,
+    history: ply.history,
+    myPts: cpu ? ply.cpuPts : ply.playerPts,
+    oppPts: cpu ? ply.playerPts : ply.cpuPts,
+    sims,
+  };
+}
+
+const pct = (p) => {
+  const x = 100 * p;
+  return x > 0 && x < 1 ? '<1%' : `${Math.round(x)}%`;
+};
+
+export function createReplay({ Big2, makeCardEl }) {
+  const root = document.getElementById('replay');
+  let plies = [];
+  let result = null;
+  let at = 0;
+  let picked = null;      // candidate move id whose details are shown
+  let showAll = false;
+  let job = null;         // { promise, ply } of a running analysis
+  let error = '';
+
+  const name = (id) => moveLabel(Big2.move(id));
+
+  // ─── DOM helpers ────────────────────────────────────────────────────────
+  function h(tag, cls, ...kids) {
+    const el = document.createElement(tag);
+    if (cls) el.className = cls;
+    el.append(...kids);
+    return el;
+  }
+  function button(text, cls, onClick, disabled = false) {
+    const b = h('button', cls, text);
+    b.type = 'button';
+    b.disabled = disabled;
+    b.addEventListener('click', onClick);
+    return b;
+  }
+
+  // ─── Navigation ─────────────────────────────────────────────────────────
+  function stopJob() {
+    if (job) job.promise.cancel();
+    job = null;
+  }
+  function go(i) {
+    if (i < 0 || i >= plies.length || i === at) return;
+    stopJob();
+    at = i; picked = null; showAll = false; error = '';
+    render();
+  }
+  function open(newPlies, gameResult) {
+    if (!newPlies.length) return;
+    plies = newPlies; result = gameResult;
+    for (const p of plies) {
+      // All analyses of this position; the in-game one (CPU turns) comes first.
+      if (!p.analyses) p.analyses = p.info ? [{ label: 'In game', info: p.info }] : [];
+      p.shown = p.shown ?? 0;
+    }
+    at = Math.max(0, plies.findIndex((p) => p.who === 'cpu'));
+    picked = null; showAll = false; error = '';
+    root.classList.remove('hidden');
+    render();
+  }
+  function close() {
+    stopJob();
+    root.classList.add('hidden');
+    root.replaceChildren();
+  }
+  const isOpen = () => !root.classList.contains('hidden');
+
+  document.addEventListener('keydown', (e) => {
+    if (!isOpen()) return;
+    if (e.key === 'ArrowLeft') go(at - 1);
+    else if (e.key === 'ArrowRight') go(at + 1);
+    else if (e.key === 'Escape') close();
+    else return;
+    e.preventDefault();
+  });
+
+  // ─── Analysis on demand ─────────────────────────────────────────────────
+  async function analyse(ply, sims, label) {
+    stopJob();
+    error = '';
+    const mine = { ply, progress: 0 };
+    job = mine;
+    mine.promise = Big2.selectMove(requestForPly(ply, sims), (f) => {
+      const el = document.getElementById('replay-progress');
+      if (job === mine && el) el.textContent = `Thinking… ${pct(f)}`;
+    });
+    render();
+    try {
+      const info = await mine.promise;
+      ply.analyses.push({ label, info });
+      if (job === mine) { ply.shown = ply.analyses.length - 1; picked = null; showAll = false; }
+    } catch (e) {
+      if (job !== mine) return;          // cancelled by navigating away
+      console.error(e);
+      error = 'Analysis failed. See the browser console for details.';
+    }
+    if (job === mine) { job = null; render(); }
+  }
+
+  function download() {
+    const data = {
+      result,
+      rankOrder: RANKS,
+      plies: plies.map(({ shown, info, analyses, ...p }) => ({
+        ...p, move: name(p.moveId), analyses,
+      })),
+    };
+    const url = URL.createObjectURL(
+      new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'big2-hand.json';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  // ─── Rendering ──────────────────────────────────────────────────────────
+  function handRow(title, cards, raised) {
+    const up = new Set(raised.map((c) => `${c.number}/${c.suit}`));
+    const fan = h('div', 'hand-fan');
+    for (const c of cards)
+      fan.append(makeCardEl({ ...c, selected: up.has(`${c.number}/${c.suit}`) }, true, false));
+    return h('div', 'replay-hand', h('div', 'replay-label', title), fan);
+  }
+
+  function boardView(ply) {
+    const cpu = ply.who === 'cpu';
+    const trick = h('div', 'replay-trick');
+    if (ply.trick.length) {
+      const row = h('div', 'trick-cards');
+      for (const c of ply.trick) row.append(makeCardEl(c, true, false));
+      trick.append(h('div', 'replay-label', 'To beat'), row);
+    } else {
+      trick.append(h('div', 'replay-label', cpu ? 'CPU leads' : 'You lead'));
+    }
+    return h('div', 'replay-board',
+      handRow(`CPU: ${ply.cpuHand.length} cards`, ply.cpuHand, cpu ? ply.played : []),
+      trick,
+      handRow(`You: ${ply.playerHand.length} cards`, ply.playerHand, cpu ? [] : ply.played));
+  }
+
+  function moveList() {
+    const list = h('div', 'replay-moves');
+    plies.forEach((p, i) => {
+      const b = button('', `replay-move replay-${p.who}` + (i === at ? ' current' : ''), () => go(i));
+      b.append(h('span', '', `${i + 1}. ${p.who === 'cpu' ? 'CPU' : 'You'}: ${name(p.moveId)}`));
+      if (p.info) b.append(h('span', 'replay-num', pct(p.info.value)));
+      if (i === at) b.setAttribute('aria-current', 'step');
+      list.append(b);
+    });
+    return h('div', 'replay-side',
+      h('div', 'replay-label', 'Moves, with the CPU’s estimate of its own series win chance'), list);
+  }
+
+  function reasonText(info, cpu) {
+    const who = cpu ? 'The CPU' : 'The CPU, in your seat,';
+    const mv = name(info.moveId);
+    switch (info.reason) {
+      case 'finish':     return `${who} plays ${mv}, which empties the hand and wins.`;
+      case 'forced-win': return `${who} plays ${mv}. It proved a win: the opponent can’t answer anything in the rest of the line.`;
+      case 'solver':     return `${who} plays ${mv}. With the opponent on 1 card, an exact endgame solver chooses the move, not the search.`;
+      case 'only-move':  return `${who} plays ${mv}. It was the only legal option.`;
+      default:           return `${who} plays ${mv}. It looked ahead ${info.sims} times and picked the move it examined most.`;
+    }
+  }
+
+  function candidateTable(info, ply) {
+    const rows = info.candidates;
+    let visible = showAll ? rows : rows.slice(0, ROWS);
+    // The move really made is always worth seeing, however little it was examined.
+    for (const id of [ply.moveId, info.moveId]) {
+      const c = rows.find((r) => r.moveId === id);
+      if (c && !visible.includes(c)) visible = [...visible, c];
+    }
+    const head = h('tr', '', ...['Move', 'First instinct', 'Times examined', 'Win chance']
+      .map((t) => h('th', '', t)));
+    const body = h('tbody', '');
+    for (const c of visible) {
+      const pick = button(name(c.moveId), 'replay-pick', () => { picked = c.moveId; render(); });
+      pick.setAttribute('aria-pressed', String(c.moveId === picked));
+      const first = h('td', '', pick);
+      if (c.moveId === info.moveId) first.append(h('span', 'replay-tag', 'chosen'));
+      if (c.moveId === ply.moveId && ply.moveId !== info.moveId)
+        first.append(h('span', 'replay-tag played', 'played'));
+      body.append(h('tr', c.moveId === picked ? 'picked' : '', first,
+        h('td', 'replay-num', pct(c.prior)),
+        h('td', 'replay-num', String(c.visits)),
+        h('td', 'replay-num', c.value === null ? 'not examined' : pct(c.value))));
+    }
+    const wrap = h('div', 'replay-table', h('table', '', h('thead', '', head), body));
+    if (rows.length > ROWS)
+      wrap.append(button(showAll ? 'Show fewer' : `Show all ${rows.length} moves`,
+        'replay-link', () => { showAll = !showAll; render(); }));
+    return wrap;
+  }
+
+  function candidateDetail(c, ply) {
+    const cpu = ply.who === 'cpu';
+    const opp = cpu ? 'you' : 'the CPU';
+    const box = h('div', 'replay-detail', h('h3', '', `If ${name(c.moveId)}`));
+
+    if (c.noReply) {
+      box.append(h('p', '', `It worked out that ${opp} could not possibly beat this.`));
+    } else if (c.replies.length) {
+      box.append(h('p', '', `Replies it expected from ${opp}:`));
+      const ul = h('ul', 'replay-replies');
+      for (const r of c.replies.slice(0, 5)) {
+        const extra = r.members.length - 1;
+        const label = name(r.moveId) + (extra > 0 ? ` or ${extra} similar` : '');
+        ul.append(h('li', '', h('span', '', label),
+          h('span', 'replay-num', `${pct(r.prob)} likely`),
+          h('span', 'replay-num', `then ${pct(r.value)} to win`)));
+      }
+      box.append(ul);
+    } else if (c.value === null) {
+      box.append(h('p', '', 'The search never looked at this move, so it has no estimate for it.'));
+    }
+
+    const next = plies[at + 1];
+    if (c.moveId === ply.moveId && next && c.replies.length) {
+      const p = probOfReply(c, next.moveId);
+      if (p !== null)
+        box.append(h('p', 'replay-actual',
+          `What actually came next: ${name(next.moveId)}. It had given that ${pct(p)}.`));
+    }
+    if (c.line.length) {
+      // side 0 = the player whose turn is being analysed.
+      const who = (side) => ((side === 0) === cpu ? 'CPU' : 'You');
+      box.append(h('p', '', 'Line it expected: ' +
+        c.line.map((s) => `${who(s.side)} ${name(s.moveId)}`).join(', ')));
+    }
+    return box;
+  }
+
+  function thinkingView(ply) {
+    const cpu = ply.who === 'cpu';
+    const box = h('section', 'replay-thinking',
+      h('h2', '', cpu ? 'What the CPU was thinking' : `You played ${name(ply.moveId)}`));
+
+    const entry = ply.analyses[ply.shown];
+    if (ply.analyses.length > 1) {
+      const tabs = h('div', 'replay-tabs');
+      ply.analyses.forEach((a, i) => {
+        const b = button(`${a.label}: ${name(a.info.moveId)}`, 'replay-tab',
+          () => { ply.shown = i; picked = null; showAll = false; render(); });
+        b.setAttribute('aria-pressed', String(i === ply.shown));
+        tabs.append(b);
+      });
+      box.append(tabs);
+    }
+
+    if (entry) {
+      const { info } = entry;
+      if (picked === null) picked = info.moveId;
+      box.append(h('p', '', reasonText(info, cpu)));
+      if (info.reason === 'search')
+        box.append(h('p', 'replay-muted',
+          `Estimated chance ${cpu ? 'the CPU wins' : 'you win'} the series: ${pct(info.netValue)} at first glance, ${pct(info.value)} after searching.`));
+
+      // The search picks by visits, so a thinly examined move can look better.
+      const chosen = info.candidates.find((c) => c.moveId === info.moveId);
+      if (info.reason === 'search' && chosen && chosen.value !== null) {
+        const top = info.candidates.filter((c) => c.value !== null)
+          .reduce((a, b) => (b.value > a.value ? b : a));
+        if (top.value - chosen.value >= 0.01)
+          box.append(h('p', 'replay-warn',
+            `${name(top.moveId)} had a higher estimate (${pct(top.value)} against ${pct(chosen.value)}), but it was examined only ${top.visits} time${top.visits === 1 ? '' : 's'}, so it wasn’t picked.`));
+      }
+      if (info.candidates.length) {
+        box.append(candidateTable(info, ply));
+        const c = info.candidates.find((x) => x.moveId === picked);
+        if (c) box.append(candidateDetail(c, ply));
+      }
+    } else {
+      box.append(h('p', 'replay-muted', 'Ask the CPU what it would have done with your hand. It won’t see its own cards.'));
+    }
+
+    const actions = h('div', 'replay-actions');
+    if (job && job.ply === ply) {
+      const p = h('span', 'replay-muted', 'Thinking…');
+      p.id = 'replay-progress';
+      actions.append(p);
+    } else {
+      if (!cpu && !ply.analyses.length)
+        actions.append(button('What would the CPU play?', 'btn btn-indigo',
+          () => analyse(ply, 100, 'Normal')));
+      const decided = entry && entry.info.reason !== 'search';
+      if (entry && !decided && !ply.analyses.some((a) => a.info.sims === DEEP_SIMS))
+        actions.append(button('Think 10× longer', 'btn btn-indigo',
+          () => analyse(ply, DEEP_SIMS, '10× longer')));
+    }
+    if (actions.childNodes.length) box.append(actions);
+    if (error) box.append(h('p', 'replay-warn', error));
+    return box;
+  }
+
+  function render() {
+    const ply = plies[at];
+    const outcome = result
+      ? `${result.winner === 'player' ? 'You' : 'CPU'} won, ${result.loserRemaining} card${result.loserRemaining === 1 ? '' : 's'} left in the other hand`
+      : '';
+    const keepScroll = root.querySelector('.replay-moves');
+    const scroll = keepScroll ? keepScroll.scrollTop : 0;
+
+    root.replaceChildren(
+      h('header', 'replay-head',
+        h('h1', '', 'Replay'),
+        h('span', 'replay-muted', outcome),
+        h('div', 'replay-nav',
+          button('← Back', 'btn btn-gray', () => go(at - 1), at === 0),
+          h('span', 'replay-num', `${at + 1} / ${plies.length}`),
+          button('Next →', 'btn btn-gray', () => go(at + 1), at === plies.length - 1)),
+        button('Save as file', 'btn btn-gray', download),
+        button('Close', 'btn btn-green', close)),
+      h('div', 'replay-body',
+        h('div', 'replay-main', boardView(ply), thinkingView(ply)),
+        moveList()));
+
+    const list = root.querySelector('.replay-moves');
+    list.scrollTop = scroll;
+    const cur = root.querySelector('.replay-move.current');
+    if (cur) cur.scrollIntoView({ block: 'nearest' });
+  }
+
+  return { open, close, isOpen };
+}

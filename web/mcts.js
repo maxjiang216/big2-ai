@@ -54,11 +54,20 @@ export class Search {
     // values become V(resulting series state) instead of 1/0 (port of C++
     // cfg_.series). Root player's points come from rootState.myPts/oppPts.
     this.seriesTable = cfg.seriesTable ?? null;
+    // The net predicts P(win this hand) and ignores the score, while series
+    // terminals are P(win the series). With this set, net outputs are converted
+    // to the series scale so the two can be compared. Off = the old mixed scale.
+    this.convertNet = cfg.convertNet ?? false;
     this.history = history.slice();   // game move ids up to (excl.) the root
     this.path = [];
     this.pathTokens = [];
     this.pending = null;
     this.root = newNode(rootState);
+    // cPuct is tuned for values spanning 0..1. Series values span far less (about
+    // 0.1 at 0-0), so shrink the prior bonus to match or it swamps the values.
+    this.valueRange = (this.convertNet && this.seriesTable)
+      ? Math.max(this.winValue(rootState) - this.lossValue(rootState), 1e-6) : 1;
+    this.cPuct *= this.valueRange;
     this.finalizeTerminal(this.root);
   }
 
@@ -113,6 +122,7 @@ export class Search {
         : solveResponse(tbl, n.st.ourHand, n.st.lastMove, belief, this.seriesTable, n.st.myPts, n.st.oppPts);
       const mv = sol.moves.length ? sol.moves[0] : kPASS;
       if (mv !== kPASS) {
+        n.solved = true;   // pinned by the exact solver, not searched (see explain)
         n.edges.push({ moveId: mv, prior: 1.0, child: null, fusedPass: false, moveValue: 0.5 });
         this.buildGroups(n);
         return;
@@ -152,7 +162,8 @@ export class Search {
       let psum = 0; for (const p of c.probs) psum += p;
       let rep = c.moves[0], bestP = -1;
       for (let i = 0; i < c.moves.length; ++i) if (c.probs[i] > bestP) { bestP = c.probs[i]; rep = c.moves[i]; }
-      n.edges.push({ moveId: rep, prior: psum, child: null, fusedPass: false, moveValue: 0.5 });
+      n.edges.push({ moveId: rep, prior: psum, child: null, fusedPass: false, moveValue: 0.5,
+                     members: c.moves, memberProbs: c.probs });
     }
     this.buildGroups(n);
 
@@ -323,6 +334,11 @@ export class Search {
   applyEval(netEval) {
     const n = this.pending;
     n.expanded = true;
+    if (this.convertNet && this.seriesTable) {
+      const win = this.winValue(n.st), loss = this.lossValue(n.st);
+      const conv = (p) => loss + p * (win - loss);
+      netEval = { ...netEval, value: conv(netEval.value), qa: netEval.qa.map(conv) };
+    }
     if (n.st.side === kUs) {
       n.nnValue = netEval.value; n.value = netEval.value;
       this.expandPlayer(n, netEval.policy);
@@ -385,5 +401,69 @@ export class Search {
       if (cn > bestN || (cn === bestN && e.prior > bestPrior)) { bestN = cn; bestPrior = e.prior; best = e.moveId; }
     }
     return best;
+  }
+
+  // ---- introspection (replay / debug view) --------------------------------
+
+  // Most-expected continuation below node `n`: our most-visited move, the
+  // opponent's most likely one. Stops where the tree was not expanded.
+  principalLine(n, maxLen = 8) {
+    const line = [];
+    while (n && n.expanded && line.length < maxLen) {
+      if (n.forcedWinMove !== -1) { line.push({ side: n.st.side, moveId: n.forcedWinMove }); break; }
+      let best = null;
+      for (const e of n.edges) {
+        if (!e.child || !e.child.expanded) continue;
+        const better = !best || (n.st.side === kUs
+          ? (e.child.N > best.child.N || (e.child.N === best.child.N && e.prior > best.prior))
+          : e.prior > best.prior);
+        if (better) best = e;
+      }
+      if (!best) break;
+      line.push({ side: n.st.side, moveId: best.moveId });
+      if (best.fusedPass) line.push({ side: 1 - n.st.side, moveId: kPASS });
+      n = best.child;
+    }
+    return line;
+  }
+
+  // Plain-data summary of why bestMove() is what it is. Call after finalize().
+  // Every value is the root player's estimated win chance (series win chance
+  // when a series table is set). `value` is null for moves never examined.
+  //   reason: 'finish'     a move empties our hand now
+  //           'forced-win' proven: the opponent can never respond
+  //           'solver'     exact opponent-has-1-card solver picked it
+  //           'only-move'  nothing else is legal
+  //           'search'     most-visited move of the tree search
+  explain() {
+    const n = this.root;
+    const moveId = this.bestMove();
+    let reason = 'search';
+    if (n.terminal) reason = 'finish';
+    else if (n.forcedWinMove !== -1) reason = 'forced-win';
+    else if (n.solved) reason = 'solver';
+    else if (n.edges.length === 1) reason = 'only-move';
+
+    const candidates = n.edges.map((e) => {
+      const c = e.child;
+      const seen = !!(c && c.expanded);
+      const oppToMove = seen && !c.terminal && c.st.side !== kUs;
+      return {
+        moveId: e.moveId,
+        prior: e.prior,
+        visits: edgeN(e),
+        value: seen ? c.value : null,
+        noReply: e.fusedPass,          // opponent provably could not respond
+        replies: !oppToMove ? [] : c.edges.map((r) => ({
+          moveId: r.moveId,            // most likely member of the class
+          prob: r.prior,
+          value: (r.child && r.child.expanded) ? r.child.value : r.moveValue,
+          members: r.members.map((id, i) => ({ moveId: id, prob: r.memberProbs[i] })),
+        })).sort((a, b) => b.prob - a.prob),
+        line: seen ? this.principalLine(c) : [],
+      };
+    }).sort((a, b) => b.visits - a.visits || b.prior - a.prior);
+
+    return { moveId, reason, sims: this.sims, netValue: n.nnValue, value: n.value, candidates };
   }
 }

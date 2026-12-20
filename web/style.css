@@ -500,3 +500,130 @@ nav a:hover { text-decoration: underline; }
 #ai-progress-text { font-variant-numeric: tabular-nums; color: #9ca3af; }
 .ai-loading-note { font-size: 0.8rem; color: #6b7280; }
 nav span { color: #9ca3af; }
+
+/* ─── Post-game replay ───────────────────────────────────────────────────── */
+#replay {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  overflow-y: auto;
+  background: #111827;
+  padding: 16px;
+}
+#replay.hidden { display: none; }
+#replay > * { max-width: 1200px; margin: 0 auto; }
+.replay-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  padding-bottom: 14px;
+}
+.replay-head h1 { font-size: 1.3rem; }
+.replay-nav { display: flex; align-items: center; gap: 10px; margin-left: auto; }
+.replay-num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.replay-muted, .replay-label { color: #9ca3af; font-size: 0.85rem; }
+
+.replay-body { display: flex; gap: 16px; align-items: flex-start; }
+.replay-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 16px; }
+.replay-side { width: 280px; flex-shrink: 0; display: flex; flex-direction: column; gap: 8px; }
+.replay-moves { display: flex; flex-direction: column; gap: 4px; max-height: 80vh; overflow-y: auto; }
+.replay-move {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  color: inherit;
+  font: inherit;
+  font-size: 0.8rem;
+  text-align: left;
+  cursor: pointer;
+}
+.replay-move.replay-cpu    { background: rgba(59, 130, 246, 0.14); }
+.replay-move.replay-player { background: rgba(22, 163, 74, 0.14); }
+.replay-move:hover   { border-color: #6b7280; }
+.replay-move.current { border-color: #fbbf24; }
+
+.replay-board {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border-radius: 12px;
+  background: #14532d;
+}
+.replay-board .replay-label { color: #bbf7d0; }
+.replay-hand .hand-fan { overflow-x: auto; padding: 20px 4px 6px; }
+.replay-hand .hand-fan .card + .card { margin-left: -20px; }
+.replay-hand .card.selected,
+.replay-hand .card.selected:hover { transform: translateY(-14px) !important; }
+.replay-trick { min-height: 60px; display: flex; align-items: center; gap: 12px; }
+
+.replay-thinking {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border-radius: 12px;
+  background: #1f2937;
+  font-size: 0.92rem;
+  line-height: 1.5;
+}
+.replay-thinking h2 { font-size: 1.1rem; }
+.replay-thinking h3 { font-size: 0.95rem; }
+.replay-warn { color: #fcd34d; }
+.replay-tabs, .replay-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.replay-tab {
+  padding: 6px 12px;
+  border: 1px solid #4b5563;
+  border-radius: 6px;
+  background: transparent;
+  color: #d1d5db;
+  font: inherit;
+  font-size: 0.82rem;
+  cursor: pointer;
+}
+.replay-tab[aria-pressed="true"] { border-color: #818cf8; color: #fff; background: #312e81; }
+
+.replay-table { overflow-x: auto; }
+.replay-table table { width: 100%; border-collapse: collapse; }
+.replay-table th, .replay-table td { padding: 5px 8px; text-align: right; }
+.replay-table th { color: #9ca3af; font-size: 0.78rem; font-weight: 600; }
+.replay-table th:first-child, .replay-table td:first-child { text-align: left; }
+.replay-table tbody tr { border-top: 1px solid #374151; }
+.replay-table tr.picked { background: #374151; }
+.replay-pick, .replay-link {
+  border: none;
+  background: none;
+  color: #93c5fd;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.replay-pick:hover, .replay-link:hover { text-decoration: underline; }
+.replay-link { padding: 8px; font-size: 0.85rem; }
+.replay-tag {
+  margin-left: 8px;
+  padding: 1px 7px;
+  border-radius: 4px;
+  background: #166534;
+  color: #bbf7d0;
+  font-size: 0.72rem;
+}
+.replay-tag.played { background: #78350f; color: #fde68a; }
+
+.replay-detail { display: flex; flex-direction: column; gap: 8px; }
+.replay-replies { list-style: none; display: flex; flex-direction: column; gap: 3px; max-width: 520px; }
+.replay-replies li { display: grid; grid-template-columns: 1fr auto 8.5em; gap: 14px; }
+.replay-replies li .replay-num { text-align: right; color: #d1d5db; }
+.replay-actual { color: #f9fafb; font-weight: 600; }
+#replay button:focus-visible { outline: 2px solid #fbbf24; outline-offset: 2px; }
+
+@media (max-width: 900px) {
+  .replay-body { flex-direction: column; }
+  .replay-side { width: 100%; }
+  .replay-moves { max-height: 240px; }
+  .replay-nav { margin-left: 0; }
+}
