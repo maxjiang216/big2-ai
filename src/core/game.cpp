@@ -39,6 +39,7 @@ void Game::shuffle_deal(std::mt19937 &rng) {
   hand_size_[0] = 16;
   hand_size_[1] = 16;
   current_player_ = 0;
+  last_move_ = Move(Move::Combination::kPass);  // nothing on the table yet
 }
 
 int Game::current_player() const { return current_player_; }
