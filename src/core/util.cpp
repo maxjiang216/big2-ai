@@ -4,6 +4,8 @@
 #include <cassert>
 #include <iostream>
 #include <optional>
+#include <cstdint>
+#include <unordered_set>
 
 // ---------------------------------------------------------------------------
 // Precomputed tables for HandBits-based compute_legal_moves
@@ -389,13 +391,26 @@ namespace {
 struct ForcedWinCtx {
   HandBits opp_bits;
   int opp_count;
+  // Hands already shown to have no forced win (the answer depends only on the
+  // hand). Without it a failing search tries every order of the unbeatable moves,
+  // which explodes against a 1-2 card opponent with a hand full of pairs.
+  mutable std::unordered_set<std::uint64_t> failed;
+  std::uint64_t start = 0;  // never seen twice: not stored, so most calls allocate nothing
 };
+
+std::uint64_t pack_hand(const std::array<int, 13> &hand) {
+  std::uint64_t k = 0;
+  for (int r = 0; r < 13; ++r) k = k << 3 | (std::uint64_t)hand[r];
+  return k;
+}
 
 std::optional<std::vector<int>>
 find_forced_win_inner(const std::array<int, 13> &hand,
                        const ForcedWinCtx &ctx) {
   int hand_size = 0;
   for (int c : hand) hand_size += c;
+  const std::uint64_t key = pack_hand(hand);
+  if (ctx.failed.count(key)) return std::nullopt;
 
   const Move pass_sentinel(Move::Combination::kPass);
   std::vector<int> legal = compute_legal_moves(hand, pass_sentinel);
@@ -422,6 +437,7 @@ find_forced_win_inner(const std::array<int, 13> &hand,
       }
     }
   }
+  if (key != ctx.start) ctx.failed.insert(key);
   return std::nullopt;
 }
 
@@ -442,6 +458,7 @@ find_forced_win(const std::array<int, 13> &hand,
     if (om >= 3) ctx.opp_bits.at3 |= static_cast<uint16_t>(1u << r);
     if (om >= 4) ctx.opp_bits.at4 |= static_cast<uint16_t>(1u << r);
   }
+  ctx.start = pack_hand(hand);
   return find_forced_win_inner(hand, ctx);
 }
 

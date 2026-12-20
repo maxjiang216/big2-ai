@@ -92,11 +92,31 @@ static std::optional<int> opp1_move(const SearchState &s) {
 }
 
 bool az_is_forced_win(const SearchState &s, int &first_move) {
-  if (s.last_move != kPASS) return false;  // need the initiative
-  auto seq = find_forced_win(s.our_hand, s.discard, s.opp_size);
-  if (!seq) return false;
-  first_move = (*seq)[0];
-  return true;
+  if (s.side != kUs) return false;  // proves only our own wins
+  if (s.last_move == kPASS) {
+    auto seq = find_forced_win(s.our_hand, s.discard, s.opp_size);
+    if (!seq) return false;
+    first_move = (*seq)[0];
+    return true;
+  }
+  // Answering a trick: a move they cannot beat hands us the lead with them still
+  // at opp_size, so emptying our hand or a forced win from there is a win now.
+  const std::array<int, 13> hand = s.our_hand, discard = s.discard;
+  auto legal = compute_legal_moves(hand, Move(s.last_move));
+  std::sort(legal.begin(), legal.end(), [](int a, int b) {
+    const int ca = MOVE_TO_CARDS[a][13], cb = MOVE_TO_CARDS[b][13];
+    return ca != cb ? ca > cb : a < b;
+  });
+  for (int m : legal) {
+    if (m == kPASS || opponent_can_respond(m, hand, discard, s.opp_size)) continue;
+    std::array<int, 13> nh = hand, nd = discard;
+    for (int r = 0; r < 13; ++r) { nh[r] -= MOVE_TO_CARDS[m][r]; nd[r] += MOVE_TO_CARDS[m][r]; }
+    if (hand_size(nh) == 0 || find_forced_win(nh, nd, s.opp_size)) {
+      first_move = m;
+      return true;
+    }
+  }
+  return false;
 }
 
 std::optional<int> az_definitive_move(const SearchState &s, bool allow_forced_win) {
@@ -161,6 +181,15 @@ void Search::finalize_terminal(Node *n) {
   } else if (n->st.opp_size == 0) {
     n->terminal = true; n->expanded = true;
     n->nn_value = n->value = loss_value(n->st);
+  } else if (n->st.side == kUs) {
+    // A proven win (emptying our hand now, or only moves they cannot beat until
+    // we do) needs no net and no search, wherever it is in the tree. Their count
+    // does not change down such a line, so neither does the value.
+    int fm;
+    if (az_is_forced_win(n->st, fm)) {
+      n->terminal = true; n->expanded = true; n->forced_win_move = fm;
+      n->nn_value = n->value = win_value(n->st);
+    }
   }
 }
 
@@ -557,8 +586,15 @@ EvalFeatures Search::features(const Node *n, std::vector<int> path) const {
 }
 
 void Search::ask(Edge &e, std::vector<EvalFeatures> &out) {
+  const bool fresh = !e.child;
   Node *c = resolve_child(path_.back(), e);
-  if (c->expanded && !c->no_replies) return;  // the game is over there: nothing to ask
+  if (c->expanded && !c->no_replies) {  // the game is over there, or proven: nothing to ask
+    // A child born finished (a proven win) gets no answer and so no backup: count
+    // it now, or the values above it stay stale.
+    if (fresh)
+      for (auto it = path_.rbegin(); it != path_.rend(); ++it) recompute_value(*it);
+    return;
+  }
   std::vector<int> path = path_tokens_;
   path.push_back(e.move_id);
   if (e.fused_pass) path.push_back(kPASS);
@@ -698,7 +734,10 @@ std::vector<EvalFeatures> Search::select_looks() {
           if ((e.child && e.child->expanded) || MOVE_TO_CARDS[e.move_id][13] == n->st.opp_size)
             continue;
           ask(e, out);
-          expected -= (double)e.prior * (win - e.move_value);
+          // A reply proven a win for us adds nothing to look at; others are guessed
+          // at the net's own value for them.
+          const double now = e.child->expanded ? e.child->value : e.move_value;
+          expected -= (double)e.prior * (win - now);
         }
       } else if (!mv && cfg_.line_cut > 0.0f) {
         if (phase1_looks_ < 0) phase1_looks_ = looks_;

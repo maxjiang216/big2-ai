@@ -115,6 +115,13 @@ export class Search {
   finalizeTerminal(n) {
     if (handSize(n.st.ourHand) === 0) { n.terminal = true; n.expanded = true; n.nnValue = n.value = this.winValue(n.st); }
     else if (n.st.oppSize === 0) { n.terminal = true; n.expanded = true; n.nnValue = n.value = this.lossValue(n.st); }
+    else if (n.st.side === kUs) {
+      // A proven win (emptying our hand now, or only moves they cannot beat until we
+      // do) needs no net and no search, wherever it is in the tree. Their count does
+      // not change down such a line, so neither does the value.
+      const fm = this.forcedWin(n.st);
+      if (fm !== -1) { n.terminal = true; n.expanded = true; n.forcedWinMove = fm; n.nnValue = n.value = this.winValue(n.st); }
+    }
   }
 
   expandPlayer(n, policy138) {
@@ -466,8 +473,14 @@ export class Search {
 
   // Add child of the path's end to the batch unless the game is over there.
   ask(e, out) {
+    const fresh = !e.child;
     const c = this.resolveChild(this.path[this.path.length - 1], e);
-    if (c.expanded && !c.noReplies) return;
+    if (c.expanded && !c.noReplies) {   // the game is over there, or proven: nothing to ask
+      // A child born finished (a proven win) gets no answer and so no backup: count
+      // it now, or the values above it stay stale.
+      if (fresh) for (let i = this.path.length - 1; i >= 0; --i) this.recomputeValue(this.path[i]);
+      return;
+    }
     const path = this.pathTokens.concat(e.fusedPass ? [e.moveId, kPASS] : [e.moveId]);
     out.push(this.features(c, path));
     this.batch.push(c);
@@ -545,7 +558,9 @@ export class Search {
             const e = n.edges[i];
             if ((e.child && e.child.expanded) || this.tbl.moves[e.moveId].total === n.st.oppSize) continue;
             this.ask(e, out);
-            expected -= e.prior * (win - e.moveValue);
+            // A reply proven a win for us adds nothing to look at; others are guessed
+            // at the net's own value for them.
+            expected -= e.prior * (win - (e.child.expanded ? e.child.value : e.moveValue));
           }
         } else if (!mv) {
           if (this.phase1Looks < 0) this.phase1Looks = this.looks;
@@ -626,7 +641,12 @@ export class Search {
 
   findForcedWin(hand, discard, oppCount) {
     const ub = this.oppUpperBound(hand, discard);
+    // Hands shown to have no forced win (the answer depends only on the hand). Without
+    // it a failing search tries every order of the unbeatable moves.
+    const failed = new Set();
     const inner = (h, d) => {
+      const key = h.join(',');
+      if (failed.has(key)) return null;
       const hs = handSize(h);
       const legal = this.tbl.computeLegalMoves(h, kPASS)
         .filter((m) => m !== kPASS)
@@ -645,22 +665,22 @@ export class Search {
           if (sub) return [mid, ...sub];
         }
       }
+      failed.add(key);
       return null;
     };
     return inner(hand.slice(), discard.slice());
   }
 
-  applyRootForcedWin() {
-    const n = this.root;
-    if (n.terminal) return;
-    const { ourHand, discard, oppSize, lastMove } = n.st;
+  // First move of a proven win for us from st (leading or answering), or -1.
+  forcedWin(st) {
+    if (st.side !== kUs) return -1;
+    const { ourHand, discard, oppSize, lastMove } = st;
     if (lastMove === kPASS) {
       const seq = this.findForcedWin(ourHand, discard, oppSize);
-      if (seq) { n.forcedWinMove = seq[0]; n.value = this.winValue(n.st); }
-      return;
+      return seq ? seq[0] : -1;
     }
-    // Answering a trick: a move the opponent cannot beat gives us the lead with
-    // them still at oppSize, so a forced win from there is a win now.
+    // Answering a trick: a move they cannot beat gives us the lead with them still
+    // at oppSize, so emptying our hand or a forced win from there is a win now.
     const ub = this.oppUpperBound(ourHand, discard);
     const legal = this.tbl.computeLegalMoves(ourHand, lastMove)
       .filter((m) => m !== kPASS)
@@ -670,11 +690,17 @@ export class Search {
       const cost = this.tbl.moves[m].cards;
       const nh = ourHand.slice(), nd = discard.slice();
       for (let r = 0; r < 13; ++r) { nh[r] -= cost[r]; nd[r] += cost[r]; }
-      if (handSize(nh) === 0 || this.findForcedWin(nh, nd, oppSize)) {
-        n.forcedWinMove = m; n.value = this.winValue(n.st);
-        return;
-      }
+      if (handSize(nh) === 0 || this.findForcedWin(nh, nd, oppSize)) return m;
     }
+    return -1;
+  }
+
+  // Also done when the root is made; kept for a root that came from elsewhere.
+  applyRootForcedWin() {
+    const n = this.root;
+    if (n.terminal) return;
+    const fm = this.forcedWin(n.st);
+    if (fm !== -1) { n.forcedWinMove = fm; n.value = this.winValue(n.st); }
   }
 
   finalize() { this.applyRootForcedWin(); }
@@ -744,8 +770,9 @@ export class Search {
     const n = this.root;
     const moveId = this.bestMove();
     let reason = 'search';
-    if (n.terminal) reason = 'finish';
-    else if (n.forcedWinMove !== -1) reason = 'forced-win';
+    if (n.forcedWinMove !== -1)   // empties the hand now, or a proven line
+      reason = this.tbl.moves[n.forcedWinMove].total === handSize(n.st.ourHand) ? 'finish' : 'forced-win';
+    else if (n.terminal) reason = 'finish';
     else if (n.solved) reason = 'solver';
     else if (n.edges.length === 1) reason = 'only-move';
 

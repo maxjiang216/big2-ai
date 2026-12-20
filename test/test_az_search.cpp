@@ -10,6 +10,7 @@
 #include "util.h"
 
 #include <algorithm>
+#include <map>
 #include <array>
 #include <cassert>
 #include <cmath>
@@ -481,11 +482,12 @@ void test_leaf_path_tokens() {
 }
 
 void test_fused_pass_tokens() {
-  // Lead with {3, 2}, opp holds 2 cards, all three aces discarded: after our
+  // Lead with {3, 4, 2}, opp holds 2 cards, all three aces discarded: after our
   // single '2' the opponent provably cannot respond (no higher single, no bomb
   // possible) -> the transition fuses the forced pass. The edge must be marked
   // fused and any deeper leaf's token stream must contain {single2, kPASS}.
-  SearchState root{counts({{0, 1}, {12, 1}}), 2, counts({{11, 3}}), kPASS, kUs};
+  // (With {3, 2} alone the root is a proven win and is never searched.)
+  SearchState root{counts({{0, 1}, {1, 1}, {12, 1}}), 2, counts({{11, 3}}), kPASS, kUs};
   StubEval ev;
   ev.capture = true;
   Search s(root, {}, {1.5f, 64});
@@ -805,12 +807,10 @@ std::vector<std::pair<int, double>> reply_odds(const SearchState &s, const NetEv
 double leaf_value(const SearchState &s, const std::vector<int> &path, HashEval &ev) {
   if (hand_size(s.our_hand) == 0) return 1.0;
   if (s.opp_size == 0) return 0.0;
+  int fm;
+  if (s.side == kUs && az_is_forced_win(s, fm)) return 1.0;  // proven: no net needed
   const NetEval e = ev.eval(line_features(s, path));
-  if (s.side == kUs) {
-    for (int m : compute_legal_moves(s.our_hand, Move(s.last_move)))
-      if (m != kPASS && MOVE_TO_CARDS[m][13] == hand_size(s.our_hand)) return 1.0;
-    return e.value;
-  }
+  if (s.side == kUs) return e.value;
   double v = 0.0;
   for (auto [m, p] : reply_odds(s, e))
     v += p * (MOVE_TO_CARDS[m][13] == s.opp_size ? 0.0 : (double)e.qa[0]);
@@ -871,8 +871,9 @@ void test_depth2_matches_brute_force(bool blocks) {
     HashEval slow, fast;
     double best = -1.0;
     int best_move = -1;
+    std::map<int, double> value_of;
     for (int m : legal) {
-      const double v = two_ply_value(root, m, slow);
+      const double v = value_of[m] = two_ply_value(root, m, slow);
       if (v > best) { best = v; best_move = m; }
     }
     SearchConfig cfg{1.5f, 1, 0, rng() % 2 == 0};  // budget 1: the first phase only
@@ -882,7 +883,8 @@ void test_depth2_matches_brute_force(bool blocks) {
     Search s(root, {}, cfg);
     s.run(fast);
     assert(std::abs(s.root_value() - best) < 1e-4);
-    assert(s.best_move() == best_move);
+    assert(std::abs(value_of.at(s.best_move()) - best) < 1e-4);  // ties: proven wins
+    best_move = s.best_move();
     // Skipping 5% of the replies saves looks and moves no value by more than 5%.
     HashEval lazy;
     cfg.skip_replies = 0.05f;
