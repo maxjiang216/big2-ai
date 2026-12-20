@@ -16,7 +16,9 @@ struct MoveGroup {
 
 // Group opponent moves into response-equivalence classes from our hand's POV.
 //
-// - Bombs of the same rank collapse into one group regardless of auxiliary.
+// - Bombs of the same rank collapse into one group regardless of auxiliary, except that
+//   bombs spending all `opp_size` cards (they end the game) get their own group.
+//   opp_size 0 = unknown: no such split.
 // - Full houses of the same triple-rank collapse regardless of pair rank.
 // - For other combinations (single / double / triple / each straight length
 //   / each double-straight length / each triple-straight length), within a
@@ -28,7 +30,8 @@ struct MoveGroup {
 // `opp_moves` and `opp_probs` are parallel; total probability is preserved.
 std::vector<MoveGroup> group_opp_moves(const std::array<int, 13> &our_hand,
                                         const std::vector<int> &opp_moves,
-                                        const std::vector<float> &opp_probs);
+                                        const std::vector<float> &opp_probs,
+                                        int opp_size = 0);
 
 // _into variant: writes into a caller-provided output vector. Callers in the
 // search hot path use this with a thread-local scratch buffer to avoid the
@@ -36,7 +39,7 @@ std::vector<MoveGroup> group_opp_moves(const std::array<int, 13> &our_hand,
 void group_opp_moves_into(const std::array<int, 13> &our_hand,
                           const std::vector<int> &opp_moves,
                           const std::vector<float> &opp_probs,
-                          std::vector<MoveGroup> &out);
+                          std::vector<MoveGroup> &out, int opp_size = 0);
 
 }  // namespace typed_search
 

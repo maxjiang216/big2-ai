@@ -3,6 +3,7 @@
 #include "game_simulator.h"
 #include "move.h"
 #include "partial_game.h"
+#include "tablebase_peek.h"
 #include "random/random_player_factory.h"
 #include "util.h"
 
@@ -258,7 +259,43 @@ static void test_find_forced_win_no_sequence() {
   assert(!seq.has_value());
 }
 
+// The opponent has one card. With a proven win in hand, the line we play must beat every card
+// they could hold. Both hands lost games in the teacher's data.
+static void test_one_card_opponent_never_wastes_a_forced_win() {
+  const std::array<std::array<int, 13>, 2> hands{{
+      {1, 3, 1, 1, 1, 1, 2, 0, 1, 0, 0, 0, 0},  // 3 444 5 6 7 8 99 J
+      {4, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0},  // 3333 4 6
+  }};
+  for (const auto &start : hands) {
+    assert(find_forced_win(start, {}, 1).has_value());
+    for (int opp = 0; opp < 13; ++opp) {
+      if (start[opp] >= max_cards_in_deck_for_rank(opp)) continue;
+      auto hand = start;
+      std::array<int, 13> discard{};
+      bool won = false;
+      for (;;) {
+        TablebasePeekResult r =
+            peek_tablebase_move(PartialGame(hand, discard, 1, Move(kPASS), 0));
+        assert(r.move);
+        const int m = encodeMove(*r.move);
+        int left = 0;
+        for (int i = 0; i < 13; ++i) {
+          hand[i] -= MOVE_TO_CARDS[m][i];
+          discard[i] += MOVE_TO_CARDS[m][i];
+          left += hand[i];
+        }
+        if (left == 0) { won = true; break; }
+        // The opponent's single card answers only a lower single.
+        if (MOVE_TO_CARDS[m][13] == 1 && MOVE_TO_CARDS[kSINGLE_START + opp][opp] == 1 &&
+            r.move->rank < Move(kSINGLE_START + opp).rank) break;
+      }
+      assert(won);
+    }
+  }
+}
+
 void run_tablebase_tests() {
+  test_one_card_opponent_never_wastes_a_forced_win();
   test_find_forced_win_unit();
   test_find_forced_win_no_sequence();
   test_tablebase_plays_winning_move_immediately();

@@ -69,6 +69,13 @@ void normalize_forced_pass(SearchState &s) {
   }
 }
 
+bool forces_pass(const SearchState &s, int move_id) {
+  const SearchState raw = az_transition(s, move_id);
+  SearchState cs = raw;
+  normalize_forced_pass(cs);
+  return cs.side != raw.side;
+}
+
 // ---------------------------------------------------------------------------
 // Tablebase / forced-win oracle (mirrors core tablebase_peek, on SearchState).
 // ---------------------------------------------------------------------------
@@ -208,14 +215,18 @@ void Search::expand_player(Node *n, const float *logits) {
 void Search::expand_opp(Node *n, const float *move_value, const float *logits) {
   auto poss = compute_possible_moves(n->st.our_hand, n->st.discard, n->st.opp_size,
                                      Move(n->st.last_move), /*exclude_bombs=*/false);
-  // Behavior priors over the plausible set (masked softmax via the opp head).
+  // Behavior priors over the plausible set (masked softmax via the opp head). Training counts
+  // each output once, so moves sharing one (the long straights) split its probability.
+  std::array<int, AZ_OPP_HEAD_DIM> sharing{};
+  for (int m : poss) ++sharing[az_opp_head_index(m)];
   std::vector<float> probs;
   probs.reserve(poss.size());
   float maxl = -1e30f;
   for (int m : poss) maxl = std::max(maxl, logits[az_opp_head_index(m)]);
   float sum = 0.0f;
   for (int m : poss) {
-    float e = std::exp(logits[az_opp_head_index(m)] - maxl);
+    const int k = az_opp_head_index(m);
+    float e = std::exp(logits[k] - maxl) / (float)sharing[k];
     probs.push_back(e);
     sum += e;
   }
@@ -223,14 +234,14 @@ void Search::expand_opp(Node *n, const float *move_value, const float *logits) {
     for (float &p : probs) p /= sum;
 
   // Collapse response-equivalent opponent moves (full houses by triple rank,
-  // bombs by rank, in-range same-type merges) into one edge each. The whole
+  // bombs by rank and whether they end the game, in-range same-type merges) into one edge each. The whole
   // class is treated as a single move with the summed class probability; the
   // representative is chosen ONCE and fixed for the rest of the search — we only
   // ever search that member and forget the others (a later turn that plays a
   // different member starts fresh). Training self-play draws the representative
   // weighted-random by the within-class probs (exploration); evaluation/play
   // takes the max-probability member (deterministic, strongest line).
-  auto classes = typed_search::group_opp_moves(n->st.our_hand, poss, probs);
+  auto classes = typed_search::group_opp_moves(n->st.our_hand, poss, probs, n->st.opp_size);
   n->edges.reserve(classes.size());
   for (const auto &c : classes) {
     if (c.moves.empty()) continue;
@@ -260,7 +271,10 @@ void Search::expand_opp(Node *n, const float *move_value, const float *logits) {
   // partial-expansion backup unbiased). Priors already sum to 1 over edges.
   double v = 0.0;
   for (auto &e : n->edges) {
-    e.move_value = move_value[az_opp_head_index(e.move_id)];
+    // Spending their last card wins the game: no estimate needed.
+    e.move_value = MOVE_TO_CARDS[e.move_id][13] == n->st.opp_size
+                       ? loss_value(n->st)
+                       : move_value[az_opp_head_index(e.move_id)];
     v += (double)e.prior * (double)e.move_value;
   }
   n->nn_value = n->value = n->edges.empty() ? 0.5f : (float)v;
@@ -398,7 +412,7 @@ Edge *Search::select_edge(Node *n) {
 
 Node *Search::resolve_child(Node *parent, Edge &e) {
   if (e.child) return e.child;
-  SearchState raw = az_transition(parent->st, e.move_id);
+  const SearchState raw = az_transition(parent->st, e.move_id);
   SearchState cs = raw;
   normalize_forced_pass(cs);
   // A fused forced pass flips the side back to the mover (who now leads); a

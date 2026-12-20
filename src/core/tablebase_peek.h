@@ -51,7 +51,20 @@ inline TablebasePeekResult peek_tablebase_move(const PartialGame &game_) {
         r.move = Move(Move::Combination::kSingle, best_rank);
         return r;
       }
+    }
 
+    // A proven win comes before the one-card heuristics below, which can throw it away.
+    auto seq = find_forced_win(game_.player_hand(), game_.discard_pile(),
+                               game_.opponent_hand_size());
+    if (seq) {
+      r.tb_case = 1;
+      r.tb_forced_seq_len = static_cast<int>(seq->size());
+      r.move = Move((*seq)[0]);
+      return r;
+    }
+
+    if (game_.opponent_hand_size() == 1) {
+      auto legal = game_.get_legal_moves();
       Opp1Result opp1 = lookup_opp1(game_.player_hand());
       if (opp1.first_move_id != 0) {
         for (int mid : legal) {
@@ -69,15 +82,6 @@ inline TablebasePeekResult peek_tablebase_move(const PartialGame &game_) {
         r.move = Move(*def);
         return r;
       }
-    }
-
-    auto seq = find_forced_win(game_.player_hand(), game_.discard_pile(),
-                               game_.opponent_hand_size());
-    if (seq) {
-      r.tb_case = 1;
-      r.tb_forced_seq_len = static_cast<int>(seq->size());
-      r.move = Move((*seq)[0]);
-      return r;
     }
   }
   return r;
