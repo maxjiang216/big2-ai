@@ -20,6 +20,9 @@ export LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}:.venv/lib/python3.13/site-packages/
 OUT=${OUT:?} NET=${NET:-seq} FROM=${FROM:-} FROM_GEN=${FROM_GEN:-0} PATIENCE=${PATIENCE:-3} MAX_GEN=${MAX_GEN:-40} SEED=${SEED:-0}
 GAMES=${GAMES:-20000} MAX_GAMES=${MAX_GAMES:-80000} SIMS=${SIMS:-200} HEADROOM_EVERY=${HEADROOM_EVERY:-5} TEACHER_GAMES=${TEACHER_GAMES:-50000} EPOCHS=${EPOCHS:-10} LR=${LR:-1e-4} DEALS=${DEALS:-1500} CHAMP_DEALS=${CHAMP_DEALS:-3000}
 TEACHER_EPOCHS=${TEACHER_EPOCHS:-30}
+# Self-play samples the played move at PLAY_TAU (sharper); the policy target keeps tau 0.0455.
+# At 0.0455 gen 9 played the best move 65% of the time (scripts/selfplay_move_loss.py).
+PLAY_TAU=${PLAY_TAU:-0.015}
 PY=.venv/bin/python CHAMP=models/${OUT}_champ.pt STATE=logs/$OUT.state PROGRESS=logs/${OUT}_progress.tsv
 SEARCH="--fuser 0 --slots 2048 --threads 8 --device cuda" REF=models/az_seq_group.pt
 mkdir -p logs
@@ -70,7 +73,7 @@ while ((misses < PATIENCE && g <= MAX_GEN)); do
   d=data/${OUT}_gen$g m=models/${OUT}_gen$g.pt
   echo "######## $OUT generation $g, $games games, $misses without progress  $(date '+%F %T')"
   began=$SECONDS more_looks=-
-  bin/az_selfplay --games "$games" --sims "$SIMS" --depth2 1 --blocks 1 --broad 1 $SEARCH --seed $((SEED + 20000 + g)) --model "$CHAMP" \
+  bin/az_selfplay --games "$games" --sims "$SIMS" --depth2 1 --blocks 1 --broad 1 $SEARCH --seed $((SEED + 20000 + g)) --model "$CHAMP" --play-tau "$PLAY_TAU" \
     --player-out ${d}_player.parquet --opp-out ${d}_opp.parquet --games-out ${d}_games.parquet \
     --stats-out ${d}_stats.parquet || { echo "ABORT: self-play failed"; exit 1; }
   # Nothing is on the table at the start of a game, so nobody may open with a pass.
@@ -82,6 +85,7 @@ sys.exit(bad > 0 or not m)' ${d}_games.parquet || { echo "ABORT: illegal opening
   $PY -m nn.selfplay_report --stats ${d}_stats.parquet --player ${d}_player.parquet --games ${d}_games.parquet \
     --gen "$g" --append logs/${OUT}_metrics.jsonl
   OMP_NUM_THREADS=8 $PY -m scripts.move_ledger "$d" "$CHAMP"
+  $PY scripts/selfplay_move_loss.py ${d}_stats.parquet | head -4
   $PY scripts/wasted_strength.py "$d" 3000
   G=() P=() O=()
   for ((i = g; i >= 1 && i > g - 3; i--)); do
