@@ -66,8 +66,8 @@ proves nothing.
 - [ ] **`models/az_seq.pt` — series input columns are a zero fixed point.** *Verified.*
   `size_embed.weight[:, 3:5]` (`mpts`, `opts`) is exactly 0.0; the ONNX `value` output is
   bit-identical for `sides=[…,0,0]` vs `[…,0.98,0.02]`. Zero input × zero weight = zero
-  gradient, so no amount of training recovers them. Any series work must **re-init those
-  columns with noise** before warm-start (`nn/train_az_seq.py:170-176`).
+  gradient while the score is always 0. *Correction 2026-12-20:* nonzero scores do train them,
+  so re-initialising is optional; single games are now 49-49. Old advice: re-init before warm-start (`nn/train_az_seq.py:170-176`).
   *Test:* a check that no `size_embed` column is all-zero after init.
 
 - [ ] **`src/players/az_search/az_search.cpp` — no Dirichlet root noise anywhere in the II
