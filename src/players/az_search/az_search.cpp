@@ -264,6 +264,14 @@ void Search::expand_opp(Node *n, const float *move_value, const float *logits) {
     n->edges.push_back(Edge{rep, psum, nullptr});
   }
   build_groups(n);
+  if (cfg_.depth2) {
+    n->replies.clear();
+    for (std::size_t i = 0; i < poss.size(); ++i)
+      n->replies.push_back({poss[i], probs[i],
+                            MOVE_TO_CARDS[poss[i]][13] == n->st.opp_size
+                                ? loss_value(n->st)
+                                : move_value[az_opp_head_index(poss[i])]});
+  }
 
   // Per-edge value baseline q_a from the opp net's per-move value head, and the
   // node's leaf value as the prior-weighted mean Sum_a prior(a)*q_a (the
@@ -424,9 +432,105 @@ Node *Search::resolve_child(Node *parent, Edge &e) {
   return c;
 }
 
+// ---------------------------------------------------------------------------
+// Full depth 2 at the root
+// ---------------------------------------------------------------------------
+
+// Split merged replies back into one edge each. The searched representative keeps
+// its subtree.
+void Search::unmerge(Node *n) {
+  if (n->st.side == kUs || n->replies.empty()) return;
+  std::vector<Edge> edges;
+  edges.reserve(n->replies.size());
+  for (const Reply &r : n->replies) {
+    Edge e{r.move_id, r.prior};
+    e.move_value = r.move_value;
+    for (Edge &old : n->edges)
+      if (old.move_id == r.move_id) { e.child = old.child; e.fused_pass = old.fused_pass; }
+    edges.push_back(e);
+  }
+  std::stable_sort(edges.begin(), edges.end(),
+                   [](const Edge &a, const Edge &b) { return a.prior > b.prior; });
+  n->edges = std::move(edges);
+  n->replies.clear();
+  build_groups(n);
+  recompute_value(n);
+}
+
+// Best case of an expanded opponent node: unchecked replies all count as wins.
+Search::Bound Search::reply_bound(const Node *n) const {
+  const double win = win_value(n->st);
+  double v = 0.0;
+  int next = -1;
+  for (int i = 0; i < (int)n->edges.size(); ++i) {
+    const Edge &e = n->edges[i];
+    if (e.child && e.child->expanded) v += (double)e.prior * e.child->value;
+    else if (MOVE_TO_CARDS[e.move_id][13] == n->st.opp_size) v += (double)e.prior * e.move_value;
+    else {
+      v += (double)e.prior * win;
+      if (next == -1) next = i;  // edges are sorted, so this is the likeliest one
+    }
+  }
+  return {(float)v, next};
+}
+
+bool Search::finished(const Edge &e) const {
+  if (!e.child || !e.child->expanded) return false;
+  if (e.child->terminal || e.child->st.side == kUs) return true;  // win, or a forced pass
+  return reply_bound(e.child).next_reply == -1;
+}
+
+Edge *Search::next_unchecked(int &reply) {
+  reply = -1;
+  float best = -1.0f;
+  std::vector<std::pair<Edge *, Bound>> open;
+  for (Edge &e : root_->edges) {
+    if (!e.child || !e.child->expanded) { open.push_back({&e, {2.0f, -1}}); continue; }
+    if (!e.child->terminal && e.child->st.side != kUs) {
+      unmerge(e.child);
+      const Bound b = reply_bound(e.child);
+      if (b.next_reply != -1) { open.push_back({&e, b}); continue; }
+    }
+    best = std::max(best, e.child->value);
+  }
+  // Likeliest move first, so that the bar is high early.
+  Edge *pick = nullptr;
+  for (auto &[e, b] : open)
+    if (b.best_case > best && (!pick || e->prior > pick->prior)) { pick = e; reply = b.next_reply; }
+  return pick;
+}
+
+// Second phase: four best finished moves share the first half of what is left of the
+// budget, the best two the second half. Priors play no part.
+Edge *Search::select_contender() {
+  std::vector<Edge *> top;
+  for (Edge &e : root_->edges)
+    if (finished(e) && !e.child->terminal) top.push_back(&e);
+  if (top.empty()) return nullptr;
+  std::stable_sort(top.begin(), top.end(), [](const Edge *a, const Edge *b) {
+    return a->child->value > b->child->value;
+  });
+  const bool late = 2 * looks_ > cfg_.sims + phase1_looks_;
+  top.resize(std::min<std::size_t>(top.size(), late ? 2 : 4));
+  return *std::min_element(top.begin(), top.end(), [](const Edge *a, const Edge *b) {
+    return a->contender_looks < b->contender_looks;
+  });
+}
+
+bool Search::wants_more(int looks) {
+  if (looks < cfg_.sims) return true;
+  // Moves that wake up late in the second phase do not extend the budget.
+  if (!cfg_.depth2 || root_->terminal || phase1_looks_ >= 0) return false;
+  if (!root_->expanded) return true;
+  int reply;
+  return next_unchecked(reply) != nullptr;
+}
+
 LeafRequest Search::select_leaf() {
   path_.clear();
   path_tokens_.clear();
+  ++looks_;
+  int forced_reply = -1;
   Node *cur = root_;
   for (;;) {
     path_.push_back(cur);
@@ -446,7 +550,20 @@ LeafRequest Search::select_leaf() {
       req.feat.path_tokens = path_tokens_;
       return req;
     }
-    Edge *e = select_edge(cur);
+    Edge *e = nullptr;
+    if (cfg_.depth2 && cur == root_) {
+      e = next_unchecked(forced_reply);
+      if (!e) {
+        if (phase1_looks_ < 0) phase1_looks_ = looks_ - 1;
+        e = select_contender();
+        if (e) ++e->contender_looks;
+      }
+    } else if (forced_reply >= 0) {
+      e = &cur->edges[forced_reply];
+      forced_reply = -1;
+    } else {
+      e = select_edge(cur);
+    }
     if (!e) { backup(); return {}; }  // expanded but no edges (shouldn't happen)
     cur = resolve_child(cur, *e);
     path_tokens_.push_back(e->move_id);
@@ -461,6 +578,12 @@ void Search::recompute_value(Node *n) {
     bool any = false;
     for (const auto &e : n->edges)
       if (e.child && e.child->expanded) { best = std::max(best, e.child->value); any = true; }
+    if (cfg_.depth2 && n == root_) {  // half-checked moves do not set the value
+      float done = -1.0f;
+      for (const auto &e : n->edges)
+        if (finished(e)) done = std::max(done, e.child->value);
+      if (done >= 0.0f) best = done;
+    }
     n->value = any ? best : n->nn_value;
   } else {
     // Opponent (chance) node — control-variate backup. NO renormalization: each
@@ -496,7 +619,7 @@ void Search::apply_eval(const NetEval &e) {
 }
 
 void Search::run(Evaluator &ev) {
-  for (int s = 0; s < cfg_.sims; ++s) {
+  for (int s = 0; wants_more(s); ++s) {
     LeafRequest req = select_leaf();
     if (!req.needs_eval) continue;
     apply_eval(ev.eval(req.feat));
@@ -631,7 +754,7 @@ void Search::forced_expand_root(Evaluator &ev) {
 
 void Search::finalize(Evaluator *ev) {
   apply_root_forced_win();          // eval-free forced-WIN proof (both paths)
-  if (ev) forced_expand_root(*ev);  // NN-valued extension (play/eval path only)
+  if (ev && !cfg_.depth2) forced_expand_root(*ev);  // NN-valued extension (play/eval path only)
 }
 
 std::vector<EvalFeatures> Search::forced_requests() {
@@ -647,7 +770,7 @@ std::vector<EvalFeatures> Search::forced_requests() {
   const float value = root_->value;
   const int forced = root_->forced_win_move;
   apply_root_forced_win();
-  forced_expand_root(rec);
+  if (!cfg_.depth2) forced_expand_root(rec);
   root_->value = value;
   root_->forced_win_move = forced;
   return std::move(rec.seen);
@@ -668,6 +791,8 @@ void Search::advance_root(const SearchState &true_next,
                           const std::vector<int> &new_history) {
   pending_ = nullptr;
   path_.clear();
+  looks_ = 0;
+  phase1_looks_ = -1;
 
   // Walk the real-game move suffix down the tree. Phase 1: match only (no
   // mutation), so any divergence can fall back to a clean full reset.
@@ -707,6 +832,12 @@ void Search::advance_root(const SearchState &true_next,
     release(old_root);
   }
   history_ = new_history;
+  for (Edge &e : root_->edges) e.contender_looks = 0;
+  if (cfg_.depth2) {
+    for (Edge &e : root_->edges)
+      if (e.child && e.child->expanded && !e.child->terminal) unmerge(e.child);
+    recompute_value(root_);
+  }
 }
 
 // Free a detached subtree (plain tree: every node has exactly one parent).
@@ -725,6 +856,14 @@ void Search::release(Node *start) {
 
 int Search::best_move() const {
   if (root_->forced_win_move != -1) return root_->forced_win_move;
+  if (cfg_.depth2) {
+    const Edge *top = nullptr;
+    for (const auto &e : root_->edges)
+      if (finished(e) && (!top || e.child->value > top->child->value ||
+                          (e.child->value == top->child->value && e.prior > top->prior)))
+        top = &e;
+    if (top) return top->move_id;
+  }
   int best = -1;
   long best_n = -1;
   float best_prior = -1.0f;
@@ -741,6 +880,23 @@ std::vector<std::pair<int, long>> Search::root_visits() const {
   std::vector<std::pair<int, long>> out;
   if (root_->forced_win_move != -1) {
     out.emplace_back(root_->forced_win_move, 1);
+    return out;
+  }
+  if (cfg_.depth2) {
+    // Shares by value. A paused move counts with its estimate so far, which is at
+    // most its best case, so it stays below the leader but is not wiped out.
+    std::vector<std::pair<int, float>> vals;
+    float top = -1.0f;
+    for (const auto &e : root_->edges) {
+      if (!e.child || !e.child->expanded) continue;
+      float v = e.child->value;
+      if (!finished(e)) v = std::min(v, reply_bound(e.child).best_case);
+      vals.emplace_back(e.move_id, v);
+      top = std::max(top, v);
+    }
+    for (auto &[m, v] : vals)
+      if (const long c = std::lround(100000.0 * std::exp((v - top) / cfg_.tau)); c > 0)
+        out.emplace_back(m, c);
     return out;
   }
   for (const auto &e : root_->edges) {

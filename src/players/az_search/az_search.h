@@ -64,6 +64,14 @@ struct SearchConfig {
   // Series win-probability table. When set, terminal / forced-win / insta-win
   // values become V(resulting series state) instead of 1/0. Null => legacy 1/0.
   const SeriesTable *series = nullptr;
+  // Full depth 2 at the root: first every move against every reply, pausing a move
+  // while winning against all unchecked replies could not catch the best finished
+  // move; then the rest of `sims` goes to the moves with the best values. The move
+  // and root_visits() follow the expectimax values, not priors or visit counts.
+  bool depth2 = false;
+  // How sharply root_visits() prefers better moves: a move worth `tau` less gets
+  // 1/e of the share. 0.0455 makes 5 points a factor of 3.
+  float tau = 0.0455f;
 };
 
 struct Node;
@@ -77,6 +85,15 @@ struct Edge {
                             // after a fused pass the side to move holds the
                             // lead, where passing is never forced)
   float move_value = 0.5f;  // opp-parent edges: NN per-move value q_a baseline
+  long contender_looks = 0;  // depth2: looks given after the first phase
+};
+
+// One possible opponent reply before merging; kept so that a node can be unmerged
+// when it becomes a child of the root (depth2 only).
+struct Reply {
+  int move_id;
+  float prior;
+  float move_value;
 };
 
 // Hierarchical selection grouping. Opponent nodes use a flat 2-level structure
@@ -100,6 +117,7 @@ struct Node {
   long N = 0;                // visit count
   std::vector<Edge> edges;
   std::vector<EdgeGroup> groups;  // hierarchical selection over `edges`
+  std::vector<Reply> replies;     // depth2, opponent nodes: the merged-away detail
 };
 
 struct LeafRequest {
@@ -115,6 +133,9 @@ public:
          const SearchConfig &cfg);
 
   LeafRequest select_leaf();
+  // False once `looks` (made since the last advance_root) are enough. Depth 2
+  // always completes its first phase, even past the budget.
+  bool wants_more(int looks);
   void apply_eval(const NetEval &e);  // expands the pending leaf + backs up
   void run(Evaluator &ev);
   // Post-search forced extensions. Always runs the (eval-free) forced-WIN proof.
@@ -155,6 +176,7 @@ public:
   std::size_t num_nodes() const { return live_nodes_; }
   std::size_t free_count() const { return free_list_.size(); }
   long root_n() const { return root_->N; }
+  int phase1_looks() const { return phase1_looks_; }
   const Node *root_node() const { return root_; }
   const std::vector<int> &history() const { return history_; }
 
@@ -176,6 +198,14 @@ private:
   Edge *select_edge(Node *n);
   Node *resolve_child(Node *parent, Edge &e);
   void recompute_value(Node *n);
+  struct Bound { float best_case; int next_reply; };  // next_reply -1: all checked
+  Bound reply_bound(const Node *n) const;
+  bool finished(const Edge &e) const;  // every reply to this root move is checked
+  void unmerge(Node *n);
+  // First-phase step: the root move to look at next, or null when all are finished
+  // or paused. `reply` is the edge index below it, or -1 to look at the move itself.
+  Edge *next_unchecked(int &reply);
+  Edge *select_contender();
   void backup();
   void release(Node *n);  // frees n and its whole (detached) subtree
 
@@ -189,6 +219,8 @@ private:
   std::vector<Node *> path_;                     // root..leaf for current sim
   std::vector<int> history_;                     // game start -> root (prefix)
   std::vector<int> path_tokens_;                 // root -> current leaf tokens
+  int looks_ = 0;                                // selections since advance_root
+  int phase1_looks_ = -1;                        // looks_ when phase 2 first began
 };
 
 // State transition + forced-pass fusion (exposed for unit tests).

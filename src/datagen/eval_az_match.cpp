@@ -40,6 +40,7 @@
 
 #include <chrono>
 #include <cstdio>
+#include <atomic>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
@@ -134,6 +135,12 @@ struct ESlot {
 static az_prof::Counter c_total("TOTAL games loop"), c_advance("cpu: advance slots (all)"),
     c_final("finalize incl. its evals"), c_defin("cpu: az_definitive_move");
 
+// Search effort per side, A then B. Atomic: several search threads add to it.
+struct LookStats {
+  std::atomic<long> decisions{0}, looks{0}, phase1{0}, over{0}, most{0};
+};
+static LookStats look_stats[2];
+
 int main(int argc, char **argv) {
   az_prof::start();
   const std::string model_a = arg(argc, argv, "--model-a", "models/az_seq.pt");
@@ -146,6 +153,9 @@ int main(int argc, char **argv) {
   const int sims = std::atoi(arg(argc, argv, "--sims", "100"));
   // B's az search budget (cross-play of different-sims models); defaults to A's.
   const int sims_b = std::atoi(arg(argc, argv, "--sims-b", std::to_string(sims).c_str()));
+  // Full depth-2 search (SearchConfig::depth2) for either side.
+  const bool depth2_a = std::atoi(arg(argc, argv, "--depth2-a", "0"));
+  const bool depth2_b = std::atoi(arg(argc, argv, "--depth2-b", "0"));
   const int slots_n = std::atoi(arg(argc, argv, "--slots", "512"));
   const unsigned base_seed = (unsigned)std::strtoul(arg(argc, argv, "--seed", "42"), nullptr, 10);
   std::string device_str = arg(argc, argv, "--device", "cuda");
@@ -329,7 +339,11 @@ int main(int argc, char **argv) {
         unsigned tseed = base_seed ^ (0x9E3779B9u * (unsigned)(s.gidx * 2 + mover));
         if (!s.tree[mover])
           s.tree[mover] = std::make_unique<Search>(
-              st, s.history, SearchConfig{1.5f, seat_sims, tseed, false});
+              st, s.history, [&] {
+                SearchConfig sc{1.5f, seat_sims, tseed, false};
+                sc.depth2 = useA ? depth2_a : depth2_b;
+                return sc;
+              }());
         else
           s.tree[mover]->advance_root(st, s.history);
         s.mover = mover; s.sims_done = 0; s.searching = true;
@@ -352,7 +366,7 @@ int main(int argc, char **argv) {
         }
       }
       bool pushed = false;
-      while (s.sims_done < seat_sims) {
+      while (s.tree[mover]->wants_more(s.sims_done)) {
         LeafRequest req = s.tree[mover]->select_leaf();
         if (!req.needs_eval) { ++s.sims_done; continue; }
         s.pending = std::move(req); s.pending_seat = mover;
@@ -365,6 +379,15 @@ int main(int argc, char **argv) {
         break;
       }
       if (pushed) return;  // parked until the batch flush
+      {
+        LookStats &ls = look_stats[useA ? 0 : 1];
+        const int p1 = s.tree[mover]->phase1_looks();
+        ++ls.decisions;
+        ls.looks += s.sims_done;
+        ls.over += s.sims_done > seat_sims;
+        ls.phase1 += p1 < 0 ? s.sims_done : p1;
+        for (long m = ls.most; s.sims_done > m && !ls.most.compare_exchange_weak(m, s.sims_done);) {}
+      }
       if (batch_small) {
         s.forced = s.tree[mover]->forced_requests();
         if (s.forced.empty()) {
@@ -499,6 +522,13 @@ int main(int argc, char **argv) {
   t_total.stop();
   az_prof::report();
   // --dump FILE: one line per game (index, A won, moves), to compare two builds.
+  for (int i = 0; i < 2; ++i) {
+    const LookStats &l = look_stats[i];
+    if (l.decisions)
+      std::printf("looks %c: %.1f per decision (first phase %.1f), over budget %.1f%%, most %ld\n",
+                  "AB"[i], (double)l.looks / l.decisions, (double)l.phase1 / l.decisions,
+                  100.0 * l.over / l.decisions, (long)l.most);
+  }
   if (const std::string dump = arg(argc, argv, "--dump", ""); !dump.empty()) {
     std::FILE *f = std::fopen(dump.c_str(), "w");
     for (int g = 0; g < total; ++g) {

@@ -74,6 +74,10 @@
 using namespace az_search;
 using namespace az_seq_record;
 
+// Full depth-2 search, see SearchConfig::depth2.
+static bool g_depth2 = false;
+static float g_tau = 0.0455f;
+
 
 static SearchState mover_state(const Game &game, int mover, const int pts[2]) {
   SearchState s;
@@ -373,6 +377,8 @@ static void run_search_selfplay(NNEvaluator &nn, int total_games, int slots_n,
       if (!tr) {
         SearchConfig sc{1.5f, sims, tseed, !no_explore};  // training=false => deterministic opp rep
         sc.series = series;
+        sc.depth2 = g_depth2;
+        sc.tau = g_tau;
         tr = std::make_unique<Search>(st, s.history, sc);
       } else {
         tr->advance_root(st, s.history);
@@ -480,7 +486,7 @@ static void run_search_selfplay(NNEvaluator &nn, int total_games, int slots_n,
           if (!more) { finalize_game(s); continue; }
         }
         bool pushed = false;
-        while (s.sims_done < sims) {
+        while (s.tree[s.mover]->wants_more(s.sims_done)) {
           az_prof::Timer t_sel(c_sel);
           LeafRequest req = s.tree[s.mover]->select_leaf();
           t_sel.stop();
@@ -614,6 +620,8 @@ int main(int argc, char **argv) {
   const int games = std::atoi(arg(argc, argv, "--games", "1000"));
   const int sims = std::atoi(arg(argc, argv, "--sims", "100"));
   const int slots = std::atoi(arg(argc, argv, "--slots", "256"));
+  g_depth2 = std::atoi(arg(argc, argv, "--depth2", "0"));
+  g_tau = (float)std::atof(arg(argc, argv, "--tau", "0.0455"));
   // gen0 bootstrap teacher: a registry policy (e.g. typed_search) plays self-play
   // and the NN imitates it. Empty -> uniform-random gen0 (only relevant when no
   // --model is given).

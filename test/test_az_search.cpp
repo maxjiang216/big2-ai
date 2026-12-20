@@ -15,6 +15,8 @@
 #include <cmath>
 #include <functional>
 #include <initializer_list>
+#include <random>
+#include <vector>
 #include <utility>
 
 namespace {
@@ -736,9 +738,192 @@ void test_forces_pass() {
   assert(!forces_pass(reply, kPASS));
 }
 
+// Made-up but fixed answers that differ for every line, with uneven reply odds.
+struct HashEval : Evaluator {
+  int calls = 0;
+  static float unit(std::size_t h) {
+    h ^= h >> 31; h *= 0x9E3779B97F4A7C15ull; h ^= h >> 29;
+    return (float)(h % 100003) / 100003.0f;
+  }
+  static std::size_t line(const EvalFeatures &f) {
+    std::size_t h = (std::size_t)f.opp_size * 31 + (std::size_t)f.our_size;
+    for (int t : f.path_tokens) h = h * 1000003u + (std::size_t)t + 7;
+    return h;
+  }
+  NetEval eval(const EvalFeatures &f) override {
+    ++calls;
+    NetEval e;
+    const std::size_t h = line(f);
+    e.value = unit(h);
+    e.qa.fill(unit(h + 1));
+    for (int i = 0; i < AZ_OPP_HEAD_DIM; ++i) e.behavior[i] = 4.0f * unit(h + 100 + (std::size_t)i);
+    for (int i = 0; i < AZ_PLAYER_HEAD_DIM; ++i) e.policy[i] = 3.0f * unit(h + 1000 + (std::size_t)i);
+    return e;
+  }
+};
+
+EvalFeatures line_features(const SearchState &s, std::vector<int> path) {
+  EvalFeatures f{};
+  f.opp_size = s.opp_size;
+  f.our_size = hand_size(s.our_hand);
+  f.owner_to_move = s.side == kUs;
+  f.path_tokens = std::move(path);
+  return f;
+}
+
+// P(reply) and each reply, written separately from the search.
+std::vector<std::pair<int, double>> reply_odds(const SearchState &s, const NetEval &e) {
+  auto poss = compute_possible_moves(s.our_hand, s.discard, s.opp_size, Move(s.last_move), false);
+  std::array<int, AZ_OPP_HEAD_DIM> sharing{};
+  for (int m : poss) ++sharing[az_opp_head_index(m)];
+  double sum = 0.0;
+  std::vector<std::pair<int, double>> out;
+  for (int m : poss) {
+    const int k = az_opp_head_index(m);
+    out.push_back({m, std::exp((double)e.behavior[k]) / sharing[k]});
+    sum += out.back().second;
+  }
+  for (auto &o : out) o.second /= sum;
+  return out;
+}
+
+double leaf_value(const SearchState &s, const std::vector<int> &path, HashEval &ev) {
+  if (hand_size(s.our_hand) == 0) return 1.0;
+  if (s.opp_size == 0) return 0.0;
+  const NetEval e = ev.eval(line_features(s, path));
+  if (s.side == kUs) {
+    for (int m : compute_legal_moves(s.our_hand, Move(s.last_move)))
+      if (m != kPASS && MOVE_TO_CARDS[m][13] == hand_size(s.our_hand)) return 1.0;
+    return e.value;
+  }
+  double v = 0.0;
+  for (auto [m, p] : reply_odds(s, e))
+    v += p * (MOVE_TO_CARDS[m][13] == s.opp_size ? 0.0 : (double)e.qa[0]);
+  return v;
+}
+
+double two_ply_value(const SearchState &root, int move, HashEval &ev) {
+  const SearchState raw = az_transition(root, move);
+  SearchState s = raw;
+  normalize_forced_pass(s);
+  std::vector<int> path{move};
+  if (s.side != raw.side) path.push_back(kPASS);
+  if (s.side == kUs || hand_size(s.our_hand) == 0) return leaf_value(s, path, ev);
+  double v = 0.0;
+  for (auto [m, p] : reply_odds(s, ev.eval(line_features(s, path)))) {
+    const SearchState raw2 = az_transition(s, m);
+    SearchState s2 = raw2;
+    normalize_forced_pass(s2);
+    std::vector<int> path2 = path;
+    path2.push_back(m);
+    if (s2.side != raw2.side) path2.push_back(kPASS);
+    v += p * leaf_value(s2, path2, ev);
+  }
+  return v;
+}
+
+// Random positions: leads and answers to a single.
+SearchState random_position(std::mt19937 &rng) {
+  std::vector<int> deck;
+  for (int r = 0; r < 13; ++r)
+    for (int c = 0; c < max_cards_in_deck_for_rank(r); ++c) deck.push_back(r);
+  std::shuffle(deck.begin(), deck.end(), rng);
+  SearchState s{};
+  const int ours = 3 + (int)(rng() % 10), gone = (int)(rng() % 24);
+  for (int i = 0; i < ours; ++i) ++s.our_hand[deck[i]];
+  for (int i = 0; i < gone; ++i) ++s.discard[deck[ours + i]];
+  s.opp_size = 2 + (int)(rng() % 9);
+  s.side = kUs;
+  s.last_move = kPASS;
+  if (rng() % 2) {
+    int r = (int)(rng() % 8);
+    for (int i = 0; i < 13 && s.discard[r] == 0; ++i) r = (r + 1) % 13;
+    if (s.discard[r] > 0) s.last_move = kSINGLE_START + r;
+  }
+  return s;
+}
+
+// The first phase must find the move that checking every reply finds, for less work.
+void test_depth2_matches_brute_force() {
+  std::mt19937 rng(5);
+  int tested = 0;
+  long pruned = 0, full = 0;
+  while (tested < 300) {
+    const SearchState root = random_position(rng);
+    const auto legal = compute_legal_moves(root.our_hand, Move(root.last_move));
+    if (legal.size() < 2 || az_definitive_move(root, true)) continue;
+    ++tested;
+    HashEval slow, fast;
+    double best = -1.0;
+    int best_move = -1;
+    for (int m : legal) {
+      const double v = two_ply_value(root, m, slow);
+      if (v > best) { best = v; best_move = m; }
+    }
+    SearchConfig cfg{1.5f, 1, 0, rng() % 2 == 0};  // budget 1: the first phase only
+    cfg.depth2 = true;
+    Search s(root, {}, cfg);
+    s.run(fast);
+    assert(std::abs(s.root_value() - best) < 1e-4);
+    assert(s.best_move() == best_move);
+    pruned += fast.calls;
+    full += slow.calls;
+    // The leader has the largest share, and every move keeps one.
+    const auto shares = s.root_visits();
+    long top = 0, mine = 0;
+    for (auto [m, n] : shares) { top = std::max(top, n); if (m == best_move) mine = n; }
+    assert(mine == top);
+  }
+  assert(pruned < full);
+}
+
+// The second phase fills the budget exactly, and the tree survives a real move.
+void test_depth2_budget_and_reuse() {
+  std::mt19937 rng(9);
+  int reused = 0;
+  for (int i = 0; i < 100; ++i) {
+    const SearchState root = random_position(rng);
+    if (compute_legal_moves(root.our_hand, Move(root.last_move)).size() < 2 ||
+        az_definitive_move(root, true)) continue;
+    HashEval ev;
+    SearchConfig cfg{1.5f, 400, 0, true};
+    cfg.depth2 = true;
+    Search s(root, {}, cfg);
+    s.run(ev);
+    if (s.phase1_looks() >= 0 && s.phase1_looks() < 400) assert(ev.calls <= 400);
+    const int mv = s.best_move();
+    const Node *child = nullptr;
+    for (const Edge &e : s.root_node()->edges) if (e.move_id == mv) child = e.child;
+    if (!child || child->terminal || child->st.side == kUs) continue;
+    for (const Edge &e : child->edges) {
+      if (!e.child || e.child->terminal || e.child->st.side != kUs || e.child->edges.size() < 2) continue;
+      const SearchState next = e.child->st;
+      const std::size_t nodes = s.num_nodes();
+      std::vector<int> hist{mv, e.move_id};
+      if (e.fused_pass) hist.push_back(kPASS);
+      s.advance_root(next, hist);
+      assert(s.num_nodes() < nodes);
+      HashEval ev2;
+      s.run(ev2);
+      const Node *r = s.root_node();
+      for (const Edge &c : r->edges)
+        if (c.child && c.child->expanded && c.child->st.side == kOpp && !c.child->terminal) {
+          double p = 0.0;
+          for (const Edge &x : c.child->edges) p += x.prior;
+          assert(std::abs(p - 1.0) < 1e-3);  // nothing lost by unmerging
+        }
+      ++reused;
+      break;
+    }
+  }
+  assert(reused > 20);
+}
+
 }  // namespace
 
 void run_az_search_tests() {
+  test_depth2_matches_brute_force();
+  test_depth2_budget_and_reuse();
   test_head_dims();
   test_opp_index_mapping();
   test_player_factored_head();
