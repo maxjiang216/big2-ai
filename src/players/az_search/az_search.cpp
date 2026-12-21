@@ -882,6 +882,7 @@ bool Search::ask_frontier(std::vector<EvalFeatures> &out) {
   const Edge *lead = nullptr;
   for (Edge &e : root_->edges) {
     if (!e.child || !e.child->expanded) continue;
+    if (cfg_.frontier >= 3 && !finished(e)) continue;  // 3: paused moves wait, as in the plain path
     kids.push_back({&e, front_eval(e.child)});
     if (finished(e) && (!lead || e.child->value > lead->child->value)) lead = &e;
   }
