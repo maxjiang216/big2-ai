@@ -1093,7 +1093,7 @@ void test_depth2_frontier(float mid_err) {
     cfg.mid_err = mid_err;
     Search s(root, {}, cfg);
     s.run(ev);
-    if (s.phase1_looks() >= 0 && s.phase1_looks() < 400) assert(ev.calls <= 400 + 8);  // phase 1 always completes
+    if (s.phase1_looks() >= 0 && s.phase1_looks() < 400) assert(ev.calls <= 400 + 32);  // a paused move waking may run over
     long top = 0, mine = 0;
     for (auto [m, n] : s.root_visits()) { top = std::max(top, n); if (m == s.best_move()) mine = n; }
     assert(mine == top);

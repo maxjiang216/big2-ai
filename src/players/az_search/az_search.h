@@ -214,6 +214,9 @@ struct Node {
   int forced_win_move = -1;  // player node we can win from outright (incl. DS8)
   float nn_value = 0.5f;     // leaf estimate, P(root wins)
   float value = 0.5f;        // backed-up expectimax value
+  // frontier cache (Search::front_eval), valid while fr_epoch == the search's.
+  int fr_epoch = -1, fr_next = -1;
+  float fr_score = 0.0f, fr_sd = 0.0f;
   long N = 0;                // visit count
   std::vector<Edge> edges;
   std::vector<EdgeGroup> groups;  // hierarchical selection over `edges`
@@ -392,7 +395,7 @@ private:
   bool confident() const;  // stop_k: the leader is safe
   // cfg.frontier: score each subtree's best position to ask (see SearchConfig::frontier).
   struct Front { double score = 0.0, sd = 0.0; Edge *next = nullptr; };
-  Front front_eval(Node *n, std::unordered_map<const Node *, Edge *> &choice) const;
+  Front front_eval(Node *n);
   double leaf_err(float v, bool mid) const;
   bool ask_frontier(std::vector<EvalFeatures> &out);  // false: nothing worth asking
   // Helpers of select_looks(). ask() adds a child of path_.back() to the batch unless
@@ -423,6 +426,7 @@ private:
   int stage_ = 0;                                // line_cut: 0, 1, 2 for 4x, 2x, 1x
   bool settled_ = false;                         // line_cut: no line left to look at
   int stop_checked_ = 0;                         // stop_k: looks at the last check
+  int fr_epoch_ = 0;                             // frontier: cache stamp, see Node::fr_epoch
   std::vector<int> history_;                     // game start -> root (prefix)
   std::vector<int> path_tokens_;                 // root -> current leaf tokens
   int looks_ = 0;                                // selections since advance_root

@@ -459,6 +459,7 @@ Node *Search::resolve_child(Node *parent, Edge &e) {
 // Split merged replies back into one edge each. The searched representative keeps
 // its subtree.
 void Search::unmerge(Node *n) {
+  n->fr_epoch = -1;
   if (n->st.side == kUs || n->replies.empty()) return;
   std::vector<Edge> edges;
   edges.reserve(n->replies.size());
@@ -807,12 +808,18 @@ static double overtake(double gap, double sd_a, double sd_b) {
 }
 
 // Post-order: a subtree's best (relative) score of a position to ask, and its room to move
-// (as Search::uncertainty's sd). `choice` gets, per node, the edge toward that position;
-// a null edge at our node means "open it": ask its likely moves.
-Search::Front Search::front_eval(Node *n, std::unordered_map<const Node *, Edge *> &choice) const {
+// (as Search::uncertainty's sd), cached in the node. Values change only along the line
+// that was looked at, so only nodes on that line (and all after a re-root) are redone.
+// fr_next: the edge toward that position; -2 at our node means "open it".
+Search::Front Search::front_eval(Node *n) {
   Front f;
-  if (!n || n->terminal || n->forced_win_move != -1) return f;
-  if (!n->expanded) return f;  // being asked already
+  if (!n || n->terminal || n->forced_win_move != -1 || !n->expanded) return f;
+  if (n->fr_epoch == fr_epoch_) {
+    f.score = n->fr_score, f.sd = n->fr_sd;
+    f.next = n->fr_next >= 0 ? &n->edges[n->fr_next] : nullptr;
+    return f;
+  }
+  int next = -1;
   const bool mid = n->st.last_move != kPASS;  // someone must follow
   if (n->st.side == kUs) {
     bool open = n->opened;
@@ -820,66 +827,62 @@ Search::Front Search::front_eval(Node *n, std::unordered_map<const Node *, Edge 
       for (Edge *e : likely_edges(n, cfg_.skip_moves))
         if (!e->child || !e->child->expanded) { open = false; break; }
     if (!open) {
-      f.score = leaf_err(n->nn_value, mid);
-      f.sd = f.score;
-      choice[n] = nullptr;
-      return f;
-    }
-    std::vector<std::pair<Edge *, Front>> kids;
-    const Edge *best = nullptr;
-    for (Edge &e : n->edges)
-      if (e.child && e.child->expanded) {
-        kids.push_back({&e, front_eval(e.child, choice)});
-        if (!best || e.child->value > best->child->value) best = &e;
-      }
-    if (!best) return f;
-    double best_sd = 0.0, v2 = -1.0, sd2 = 0.0;
-    for (auto &[e, k] : kids) {
-      if (e == best) best_sd = k.sd;
-      else if (e->child->value > v2) { v2 = e->child->value; sd2 = k.sd; }
-    }
-    f.sd = best_sd;
-    for (auto &[e, k] : kids) {
-      const double rel = e == best ? (v2 < 0.0 ? 1.0 : 1.0 - overtake(best->child->value - v2, best_sd, sd2))
-                                   : overtake(best->child->value - e->child->value, k.sd, best_sd);
-      // The best move's own error matters fully; a rival's only by its chance to overtake.
-      const double sc = (e == best ? 1.0 : rel) * k.score;
-      if (sc > f.score) { f.score = sc; f.next = e; }
-    }
-    choice[n] = f.next;
-    return f;
-  }
-  double var = 0.0;
-  const auto es = likely_edges(n, cfg_.skip_replies);
-  for (Edge &e : n->edges) {
-    const bool likely = std::find(es.begin(), es.end(), &e) != es.end();
-    double sc = 0.0, sd;
-    if (MOVE_TO_CARDS[e.move_id][13] == n->st.opp_size) sd = 0.0;  // they go out: known
-    else if (e.child && e.child->expanded) {
-      const Front k = front_eval(e.child, choice);
-      sd = k.sd;
-      sc = k.score;
+      f.score = f.sd = leaf_err(n->nn_value, mid);
+      next = -2;
     } else {
-      const bool fused = e.child ? e.fused_pass : forces_pass(n->st, e.move_id);
-      const bool child_mid = e.move_id != kPASS && !fused;
-      sd = leaf_err(e.move_value, child_mid);
-      sc = likely && !(e.child && e.child->terminal) ? sd : 0.0;
+      const int m = (int)n->edges.size();
+      std::vector<Front> kids(m);
+      int best = -1;
+      for (int i = 0; i < m; ++i) {
+        const Edge &e = n->edges[i];
+        if (!e.child || !e.child->expanded) continue;
+        kids[i] = front_eval(e.child);
+        if (best < 0 || e.child->value > n->edges[best].child->value) best = i;
+      }
+      if (best >= 0) {
+        const double vb = n->edges[best].child->value, sdb = kids[best].sd;
+        f.sd = sdb;
+        for (int i = 0; i < m; ++i) {
+          const Edge &e = n->edges[i];
+          if (!e.child || !e.child->expanded) continue;
+          // The best move's own error counts fully; a rival's by its chance to overtake.
+          const double rel = i == best ? 1.0 : overtake(vb - e.child->value, kids[i].sd, sdb);
+          if (rel * kids[i].score > f.score) { f.score = rel * kids[i].score; next = i; }
+        }
+      }
     }
-    var += (double)e.prior * e.prior * sd * sd;
-    if (likely && e.prior * sc > f.score) { f.score = e.prior * sc; f.next = &e; }
+  } else {
+    double var = 0.0;
+    const int tail = skipped_from(n);  // edges are sorted by prior here
+    for (int i = 0; i < (int)n->edges.size(); ++i) {
+      const Edge &e = n->edges[i];
+      double sc = 0.0, sd;
+      if (MOVE_TO_CARDS[e.move_id][13] == n->st.opp_size) sd = 0.0;  // they go out: known
+      else if (e.child && e.child->expanded) {
+        const Front k = front_eval(e.child);
+        sd = k.sd;
+        sc = k.score;
+      } else {
+        const bool fused = e.child ? e.fused_pass : forces_pass(n->st, e.move_id);
+        sd = leaf_err(e.move_value, e.move_id != kPASS && !fused);
+        sc = e.child && e.child->terminal ? 0.0 : sd;
+      }
+      var += (double)e.prior * e.prior * sd * sd;
+      if (i < tail && e.prior * sc > f.score) { f.score = e.prior * sc; next = i; }
+    }
+    f.sd = std::sqrt(var);
   }
-  f.sd = std::sqrt(var);
-  choice[n] = f.next;
+  n->fr_epoch = fr_epoch_, n->fr_score = (float)f.score, n->fr_sd = (float)f.sd, n->fr_next = next;
+  f.next = next >= 0 ? &n->edges[next] : nullptr;
   return f;
 }
 
 bool Search::ask_frontier(std::vector<EvalFeatures> &out) {
-  std::unordered_map<const Node *, Edge *> choice;
   std::vector<std::pair<Edge *, Front>> kids;
   const Edge *lead = nullptr;
   for (Edge &e : root_->edges) {
     if (!e.child || !e.child->expanded) continue;
-    kids.push_back({&e, front_eval(e.child, choice)});
+    kids.push_back({&e, front_eval(e.child)});
     if (finished(e) && (!lead || e.child->value > lead->child->value)) lead = &e;
   }
   if (!lead) return false;
@@ -892,7 +895,6 @@ bool Search::ask_frontier(std::vector<EvalFeatures> &out) {
   Edge *top = nullptr;
   double best = 0.0;
   for (auto &[e, k] : kids) {
-    if (!k.score) continue;
     const double rel = e == lead ? overtake(lead->child->value - v2, lead_sd, sd2)
                                  : overtake(lead->child->value - e->child->value, k.sd, lead_sd);
     if (rel * k.score > best) { best = rel * k.score; top = e; }
@@ -901,28 +903,30 @@ bool Search::ask_frontier(std::vector<EvalFeatures> &out) {
   step_into(*top);
   for (;;) {
     Node *n = path_.back();
-    const auto it = choice.find(n);
-    if (it == choice.end()) break;
-    Edge *next = it->second;
-    if (n->st.side == kUs && !next) {  // open it
+    n->fr_epoch = -1;  // on the line: its value (or what hangs below) changes
+    if (n->st.side == kUs && n->fr_next == -2) {  // open it
       n->opened = true;  // likeliest first; past the budget the rest wait (still "not open")
       for (Edge *e : likely_edges(n, cfg_.skip_moves))
         if ((!e->child || !e->child->expanded) && (out.empty() || looks_ + (int)out.size() < cfg_.sims))
           ask(*e, out);
       break;
     }
-    if (!next) break;
+    if (n->fr_next < 0) break;
+    Edge *next = &n->edges[n->fr_next];
     if (n->st.side != kUs && (!next->child || !next->child->expanded)) {
       // the chosen reply, then the likeliest other unasked ones of this node with it
       ask(*next, out);
-      for (Edge *e : likely_edges(n, cfg_.skip_replies))
-        if ((int)out.size() < cfg_.reply_group && e != next && (!e->child || !e->child->expanded) &&
-            MOVE_TO_CARDS[e->move_id][13] != n->st.opp_size)
-          ask(*e, out);
+      const int tail = skipped_from(n);
+      for (int i = 0; i < tail && (int)out.size() < cfg_.reply_group && looks_ + (int)out.size() < cfg_.sims; ++i) {
+        Edge &e = n->edges[i];
+        if (&e != next && (!e.child || !e.child->expanded) && MOVE_TO_CARDS[e.move_id][13] != n->st.opp_size)
+          ask(e, out);
+      }
       break;
     }
     step_into(*next);
   }
+  for (Node *n : path_) n->fr_epoch = -1;
   contender_looks_.resize(root_->edges.size());
   contender_looks_[top - root_->edges.data()] += std::max(1, (int)out.size());
   return true;
@@ -1138,6 +1142,7 @@ LeafRequest Search::select_leaf() {
 }
 
 void Search::recompute_value(Node *n) {
+  n->fr_epoch = -1;  // frontier cache: what hangs below changed
   if (n->terminal || !n->expanded) return;
   if (n->st.side == kUs) {
     float best = -1.0f;
@@ -1171,6 +1176,7 @@ void Search::backup() {
 }
 
 void Search::expand(Node *n, const NetEval &e, bool keep_replies) {
+  n->fr_epoch = -1;
   n->expanded = true;
   if (n->st.side == kUs) {
     n->nn_value = e.value;
@@ -1368,6 +1374,7 @@ void Search::advance_root(const SearchState &true_next,
   stage_ = 0;
   settled_ = false;
   stop_checked_ = 0;
+  ++fr_epoch_;  // cached frontier scores: the root (and so relevance, unmerging) changed
   looks_ = 0;
   phase1_looks_ = -1;
   eg_state_ = 0;
