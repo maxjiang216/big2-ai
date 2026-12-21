@@ -1,0 +1,51 @@
+node-memory finished rc=0 after 8m — log: /home/max/projects/big2-ai-d2/runs/node-memory.log
+--- last 30 lines ---
+slots finished rc=0 after 8m — log: /home/max/projects/big2-ai-d2/runs/slots.log
+--- last 30 lines ---
+games at once 2048, trigger 0, threads 0: | batches 2931 rows 2694.5 54.84 s | peak RAM 4880 MB, GPU 1333 MB, exit 0
+games at once 2048, trigger 512, threads 8: | batches 2936 rows 2689.5 55.21 s | peak RAM 4851 MB, GPU 1367 MB, exit 0
+games at once 1024, trigger 256, threads 8: | batches 4960 rows 1592.4 65.70 s | peak RAM 3263 MB, GPU 890 MB, exit 0
+games at once 512, trigger 128, threads 8: | batches 9074 rows 870.3 70.33 s | peak RAM 2460 MB, GPU 735 MB, exit 0
+games at once 512, trigger 256, threads 8: | batches 8824 rows 895.0 72.86 s | peak RAM 2393 MB, GPU 791 MB, exit 0
+games at once 256, trigger 64, threads 8: | batches 17178 rows 459.7 102.56 s | peak RAM 1933 MB, GPU 840 MB, exit 0
+games at once 512, trigger 128, threads 5: | batches 9054 rows 872.3 73.51 s | peak RAM 2424 MB, GPU 705 MB, exit 0
+== old layout
+looks A: 203.8 per decision (first phase 51.8), over budget 47.6%, most 828
+looks B: 202.4 per decision (first phase 50.9), over budget 2.8%, most 828
+A wins 511 / 1024 = 0.499  (Wilson 95% CI [0.468, 0.530])  [28.1 s]
+looks A: 203.8 per decision (first phase 51.8), over budget 47.6%, most 828
+looks B: 202.4 per decision (first phase 50.9), over budget 2.8%, most 828
+A wins 511 / 1024 = 0.499  (Wilson 95% CI [0.468, 0.530])  [27.0 s]
+✓ bin/az_selfplay
+✓ bin/eval_az_match
+== new layout
+looks A: 203.8 per decision (first phase 51.8), over budget 47.6%, most 828
+looks B: 202.4 per decision (first phase 50.9), over budget 2.8%, most 828
+A wins 511 / 1024 = 0.499  (Wilson 95% CI [0.468, 0.530])  [27.2 s]
+old1 vs old2: 1024 of 1024 games identical
+old1 vs new: 1024 of 1024 games identical
+games at once 2048, trigger 512, threads 8: | batches 2891 rows 2731.5 54.51 s | peak RAM 3285 MB, GPU 1354 MB, exit 0
+games at once 1024, trigger 256, threads 8: | batches 4999 rows 1580.0 60.73 s | peak RAM 2461 MB, GPU 828 MB, exit 0
+games at once 512, trigger 128, threads 8: | batches 9067 rows 871.0 78.25 s | peak RAM 1999 MB, GPU 869 MB, exit 0
+== promotion: start from an untrained net, which one generation should beat
+A wins 90 / 200 = 0.450  (Wilson 95% CI [0.383, 0.519])  [11.3 s]
+sweeps: A=11  B=21  split=68  (matches=100)
+  A sweep share 11/32 = 0.344  (Wilson 95% CI [0.204, 0.517])
+  sweep ratio not significant at 95%.
+A wins 313 / 400 = 0.782  (Wilson 95% CI [0.739, 0.820])  [14.9 s]
+sweeps: A=121  B=8  split=71  (matches=200)
+  A sweep share 121/129 = 0.938  (Wilson 95% CI [0.882, 0.968])
+PROMOTED gen1
+CLIMB DONE: rehearse stopped before generation 2 after 0 without progress
+gen	games	minutes	vs champion (swept)	vs reference (swept)	promoted	1500 looks (swept)
+1	3000	2	0.782 (121-8)	0.450 (11-21)	yes	-
+champion file is gen 1
+== training memory: one epoch on three generations of 20,000 games
+Device: cuda
+[seq] games train=33,030 val=2,000  player rows=428,880/26,044  opp rows=585,702/35,581
+[seq] warm-start from models/climb_seq_champ_group.pt: 85/85 tensors
+[seq] epoch 1/1  val=3.3833 [v=0.524 p=0.626 b=1.771 q=0.463]  aux[margin=0.1385 ohand=0.2843]  lr=1.16e-07
+  ✓ saved → models/rehearse_mem.pt  (mon=3.3833)
+[seq] lr below floor 1.0e-06 — early stop.
+[seq] done. best mon=3.3833
+9.92 s, peak RAM 2406896 KB

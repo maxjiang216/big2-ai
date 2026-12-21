@@ -296,6 +296,85 @@ class Big2NetSeqAZ(nn.Module):
         return self.readout(h_out, hand, oppmax, osz, usz, otm, mpts, opts)
 
     @torch.jit.export
+    def forward_group(
+        self,
+        kv: torch.Tensor,  # [G, L, 2, H, P1, Dh] cached prefix, one per group
+        plen: torch.Tensor,  # [G] int64 valid prefix length incl. BOS
+        path: torch.Tensor,  # [G, T] int64 moves shared by the group (padded, T may be 0)
+        path_len: torch.Tensor,  # [G] int64
+        own: torch.Tensor,  # [G, K] int64 moves not shared (padded)
+        after: torch.Tensor,  # [G, K] int64: the own move this one follows, or -1
+        pick: torch.Tensor,  # [N] int64 g * K + k of the last move of every position
+        n_ours: int,  # the first n_ours positions leave us to move, the rest the opponent
+        hand: torch.Tensor,  # [N, 48]; the rest as in forward_leaf, per position
+        oppmax: torch.Tensor,
+        osz: torch.Tensor,
+        usz: torch.Tensor,
+        otm: torch.Tensor,
+        mpts: torch.Tensor,
+        opts: torch.Tensor,
+    ) -> Tuple[torch.Tensor, torch.Tensor]:
+        """Positions that share all but their last move, or last move and the pass it
+        forces, in one row. Each sees the prefix, the shared path and its own moves, not
+        those of the others. Same numbers as forward_leaf on the whole line. Returns what
+        the search reads: [n_ours, 1 + 138] value and policy, [N - n_ours, 2 * 458]
+        behavior and qa."""
+        kv = kv.to(self.tok_proj.weight.dtype)
+        G, T = path.shape
+        K = own.shape[1]
+        P1 = kv.shape[4]
+        dev = path.device
+        ar_t = torch.arange(T, device=dev)
+        real = ar_t.unsqueeze(0) < path_len.unsqueeze(1)  # [G, T]
+        pos = torch.cat(
+            [
+                plen.unsqueeze(1) + ar_t.unsqueeze(0),
+                (plen + path_len).unsqueeze(1) + (after >= 0).to(plen.dtype),
+            ],
+            dim=1,
+        ).clamp(max=self.seq_cap - 1)
+        toks = torch.cat([path, own], dim=1)
+        x = self.tok_proj(F.embedding(toks, self.token_feats))
+        x = x + F.embedding(pos, self.pos_emb)
+        S = T + K
+        pre = (torch.arange(P1, device=dev).unsqueeze(0) < plen.unsqueeze(1)).unsqueeze(
+            1
+        )
+        causal = (ar_t.unsqueeze(1) >= ar_t.unsqueeze(0)).unsqueeze(0).expand(G, T, T)
+        on_path = torch.cat([causal, real.unsqueeze(1).expand(G, K, T)], dim=1)
+        ar_k = torch.arange(K, device=dev)
+        line = (ar_k.unsqueeze(1) == ar_k.unsqueeze(0)).unsqueeze(0) | (
+            after.unsqueeze(2) == ar_k.view(1, 1, K)
+        )  # [G, K, K]
+        own_keys = torch.cat(
+            [torch.zeros(G, T, K, dtype=torch.bool, device=dev), line], dim=1
+        )
+        keep = torch.cat([pre.expand(G, S, P1), on_path, own_keys], dim=2)
+        mask = torch.zeros(G, S, P1 + S, dtype=x.dtype, device=dev)
+        mask = mask.masked_fill(~keep, self.neg_mask).unsqueeze(1)
+        for i, blk in enumerate(self.blocks):
+            q, k, v = blk.qkv_proj(x)
+            attn = F.scaled_dot_product_attention(
+                q,
+                torch.cat([kv[:, i, 0], k], dim=2),
+                torch.cat([kv[:, i, 1], v], dim=2),
+                attn_mask=mask,
+            )
+            x = blk.post(x, attn)
+        h = self.ln_f(x[:, T:].reshape(G * K, self.d_model).index_select(0, pick))
+        r = self._readout_x(h, hand, oppmax, osz, usz, otm, mpts, opts)
+        return self._heads_by_side(r, n_ours)
+
+    def _heads_by_side(
+        self, r: torch.Tensor, n_ours: int
+    ) -> Tuple[torch.Tensor, torch.Tensor]:
+        us, opp = r[:n_ours], r[n_ours:]
+        return (
+            torch.cat([self.value_head(us).view(-1, 1), self.policy_head(us)], dim=1),
+            torch.cat([self.behavior_head(opp), self.qa_head(opp)], dim=1),
+        )
+
+    @torch.jit.export
     def readout(
         self,
         h: torch.Tensor,  # [B, d] history hidden at the decision position
@@ -391,3 +470,101 @@ class Big2NetSeqAZ(nn.Module):
         ids.add(id(self.pos_emb))
         ids.add(id(self.bos))
         return ids
+
+
+class Big2NetNoHistAZ(Big2NetSeqAZ):
+    """The same net without game history: the transformer is replaced by the shared
+    card-reading layers applied to the play on the table.
+
+    It sees the hand, the cards the opponent could hold, the sizes and the play to
+    beat, but not the order of earlier moves. The play to beat is the last move; after
+    a pass, or at the start, nothing is on the table (all zeros). This differs from
+    train_az_seq --no-memory, which also hides the play to beat.
+
+    Same exported surface as the parent, so the C++ tools load it unchanged. The kv
+    tensor carries nothing and is as small as the pool allows.
+    """
+
+    def __init__(self, token_feats: torch.Tensor, d_model: int = 128) -> None:
+        super().__init__(token_feats, d_model=d_model, n_layers=0, n_heads=1)
+        del self.tok_proj, self.pos_emb, self.bos, self.blocks, self.ln_f
+        self.layer_c_table = _init_swish(nn.Linear(64, d_model))
+
+    def _table(self, last_move: torch.Tensor) -> torch.Tensor:
+        """Last move ids [...] (0 = nothing to beat) -> features [..., d]."""
+        t = F.mish(self.layer_a(F.embedding(last_move, self.token_feats)))
+        t = F.mish(self.layer_b_hands(t))
+        return F.mish(self.layer_c_table(t))
+
+    @torch.jit.export
+    def config(self) -> List[int]:
+        return [1, 1, 1, self.d_model, self.seq_cap]
+
+    @torch.jit.export
+    def forward_full(self, tokens: torch.Tensor) -> torch.Tensor:
+        start = torch.zeros(
+            tokens.shape[0], 1, dtype=tokens.dtype, device=tokens.device
+        )
+        return self._table(torch.cat([start, tokens], dim=1))
+
+    @torch.jit.export
+    def encode_prefix(
+        self, tokens: torch.Tensor, lens: torch.Tensor
+    ) -> Tuple[torch.Tensor, torch.Tensor]:
+        B, P = tokens.shape
+        start = torch.zeros(B, 1, dtype=tokens.dtype, device=tokens.device)
+        last = torch.cat([start, tokens], dim=1).gather(1, lens.view(B, 1))
+        h_last = self._table(last.squeeze(1))
+        kv = torch.zeros(B, 1, 2, 1, P + 1, 1, dtype=h_last.dtype, device=h_last.device)
+        return kv, h_last
+
+    @torch.jit.export
+    def forward_leaf(
+        self,
+        kv: torch.Tensor,
+        plen: torch.Tensor,
+        h_last: torch.Tensor,
+        path: torch.Tensor,
+        path_len: torch.Tensor,
+        hand: torch.Tensor,
+        oppmax: torch.Tensor,
+        osz: torch.Tensor,
+        usz: torch.Tensor,
+        otm: torch.Tensor,
+        mpts: torch.Tensor,
+        opts: torch.Tensor,
+    ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+        last = path.gather(1, (path_len - 1).clamp(min=0).unsqueeze(1)).squeeze(1)
+        h = torch.where((path_len == 0).unsqueeze(1), h_last, self._table(last))
+        return self.readout(h, hand, oppmax, osz, usz, otm, mpts, opts)
+
+    @torch.jit.export
+    def forward_group(
+        self,
+        kv: torch.Tensor,
+        plen: torch.Tensor,
+        path: torch.Tensor,
+        path_len: torch.Tensor,
+        own: torch.Tensor,
+        after: torch.Tensor,
+        pick: torch.Tensor,
+        n_ours: int,
+        hand: torch.Tensor,
+        oppmax: torch.Tensor,
+        osz: torch.Tensor,
+        usz: torch.Tensor,
+        otm: torch.Tensor,
+        mpts: torch.Tensor,
+        opts: torch.Tensor,
+    ) -> Tuple[torch.Tensor, torch.Tensor]:
+        h = self._table(own.reshape(-1).index_select(0, pick))
+        r = self._readout_x(h, hand, oppmax, osz, usz, otm, mpts, opts)
+        return self._heads_by_side(r, n_ours)
+
+    @torch.jit.ignore
+    def embedding_param_ids(self) -> set:
+        return {
+            id(p)
+            for layer in (self.layer_a, self.layer_b_hands)
+            for p in layer.parameters()
+        }

@@ -23,11 +23,13 @@
 //   ./bin/eval_az_match --model-a models/az_seq.pt \
 //       --classic greedy --deals 1000 --sims 100 --device cuda
 
+#include <algorithm>
 #include "az_pi/pi_nn_eval.h"
 #include "az_pimc/det_value.h"  // determinization-in-tree leaf-value override
 #include "az_search/az_search.h"
 #include "az_search/legacy_nn_eval.h"
 #include "az_search/nn_eval.h"
+#include "az_search/prof.h"
 #include "eval_helpers.h"  // wilson_ci, format_elapsed
 #include "game.h"
 #include "move.h"
@@ -39,6 +41,7 @@
 
 #include <chrono>
 #include <cstdio>
+#include <atomic>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
@@ -118,25 +121,68 @@ struct ESlot {
   bool active = false;
   bool searching = false;
   bool waiting = false;   // has an outstanding leaf eval
-  LeafRequest pending;
   int pending_seat = 0;
   bool result_ready = false;
-  NetEval neval;
+  std::vector<NetEval> neval;           // answers, in the order asked
+  bool ending = false;                  // sims done, waiting for the forced-line evals
+  std::vector<EvalFeatures> forced;     // ... what was asked
+  std::vector<EvalFeatures> ask;        // rows for the next flush (net of pending_seat)
   bool done = false;
   int winner = -1;
 };
 
+static az_prof::Counter c_total("TOTAL games loop"), c_advance("cpu: advance slots (all)"),
+    c_final("finalize incl. its evals"), c_defin("cpu: az_definitive_move");
+
+// Search effort per side, A then B. Atomic: several search threads add to it.
+struct LookStats {
+  std::atomic<long> decisions{0}, looks{0}, phase1{0}, over{0}, most{0};
+};
+static LookStats look_stats[2];
+
 int main(int argc, char **argv) {
+  az_prof::start();
   const std::string model_a = arg(argc, argv, "--model-a", "models/az_seq.pt");
   const std::string model_b = arg(argc, argv, "--model-b", "");
   const std::string legacy_player_b = arg(argc, argv, "--legacy-player-b", "");
   const std::string legacy_opp_b = arg(argc, argv, "--legacy-opp-b", "");
   const std::string classic = arg(argc, argv, "--classic", "");
   const double classic_param = std::atof(arg(argc, argv, "--classic-param", "0"));
-  const int deals = std::atoi(arg(argc, argv, "--deals", "200"));
+  int deals = std::atoi(arg(argc, argv, "--deals", "200"));
   const int sims = std::atoi(arg(argc, argv, "--sims", "100"));
   // B's az search budget (cross-play of different-sims models); defaults to A's.
   const int sims_b = std::atoi(arg(argc, argv, "--sims-b", std::to_string(sims).c_str()));
+  // Full depth-2 search (SearchConfig::depth2) for either side.
+  const bool depth2_a = std::atoi(arg(argc, argv, "--depth2-a", "0"));
+  const bool depth2_b = std::atoi(arg(argc, argv, "--depth2-b", "0"));
+  const float skip_a = (float)std::atof(arg(argc, argv, "--skip-replies-a", "0.01"));
+  const float skip_b = (float)std::atof(arg(argc, argv, "--skip-replies-b", "0.01"));
+  // Replies to a move in one net row (SearchConfig::blocks).
+  const bool blocks_a = std::atoi(arg(argc, argv, "--blocks-a", "0"));
+  const bool blocks_b = std::atoi(arg(argc, argv, "--blocks-b", "0"));
+  // Breadth in the second phase (SearchConfig::broad), which needs --blocks-a/-b 1.
+  const bool broad_a = std::atoi(arg(argc, argv, "--broad-a", "0"));
+  const bool broad_b = std::atoi(arg(argc, argv, "--broad-b", "0"));
+  const std::string skip_moves = std::to_string(SearchConfig{}.skip_moves);
+  const float skip_moves_a = (float)std::atof(arg(argc, argv, "--skip-moves-a", skip_moves.c_str()));
+  const float skip_moves_b = (float)std::atof(arg(argc, argv, "--skip-moves-b", skip_moves.c_str()));
+  // Second phase by line probability (SearchConfig::line_cut); --sims is then a cap.
+  auto num = [&](const char *key, float def) {
+    return (float)std::atof(arg(argc, argv, key, std::to_string(def).c_str()));
+  };
+  const float line_cut_a = num("--line-cut-a", 0.0f), line_cut_b = num("--line-cut-b", 0.0f);
+  const float move_cut_a = num("--move-cut-a", SearchConfig{}.move_cut);
+  const float move_cut_b = num("--move-cut-b", SearchConfig{}.move_cut);
+  const float tie_a = num("--tie-margin-a", 0.0f), tie_b = num("--tie-margin-b", 0.0f);
+  const float ucb_a = num("--ucb-a", 0.0f), ucb_b = num("--ucb-b", 0.0f);
+  const float flip_a = num("--flip-a", 0.0f), flip_b = num("--flip-b", 0.0f);
+  const int endgame_a = (int)num("--endgame-a", 0.0f), endgame_b = (int)num("--endgame-b", 0.0f);
+  const bool endgame_opp1 = num("--endgame-opp1", 1.0f) != 0.0f;
+  const int endgame_calls = (int)num("--endgame-calls", (float)SearchConfig{}.endgame_calls);
+  const int flip_group_a = (int)num("--flip-group-a", 0.0f), flip_group_b = (int)num("--flip-group-b", 0.0f);
+  const float gap_a = num("--gap-a", SearchConfig{}.contender_gap);
+  const float gap_b = num("--gap-b", SearchConfig{}.contender_gap);
+  const int block_min = std::atoi(arg(argc, argv, "--block-min", "1"));
   const int slots_n = std::atoi(arg(argc, argv, "--slots", "512"));
   const unsigned base_seed = (unsigned)std::strtoul(arg(argc, argv, "--seed", "42"), nullptr, 10);
   std::string device_str = arg(argc, argv, "--device", "cuda");
@@ -154,16 +200,52 @@ int main(int argc, char **argv) {
   const bool b_is_legacy =
       classic.empty() && !legacy_player_b.empty() && !legacy_opp_b.empty();
   const bool b_is_az = b_is_seq || b_is_legacy;
+  // --batch-small 0: the old way, one GPU call per history refresh and forced-line eval.
+  const bool batch_small =
+      std::atoi(arg(argc, argv, "--batch-small", "1")) && b_is_seq && det_pi.empty();
+  // Search threads. Only seq nets on both sides: the other players share state.
+  const int threads =
+      batch_small ? std::max(1, std::atoi(arg(argc, argv, "--threads", "8"))) : 1;
   if (classic.empty() && !b_is_az) {
     std::fprintf(stderr,
                  "need --classic NAME, --model-b, or --legacy-player-b/--legacy-opp-b\n");
     return 2;
   }
+  // Speed settings (nn_eval.h). --trim 0 --fp16 0 --split 0 is the old behaviour.
+  NNOptions::get().trim = std::atoi(arg(argc, argv, "--trim", "1"));
+  NNOptions::get().fp16 = std::atoi(arg(argc, argv, "--fp16", "0"));
+  NNOptions::get().fuser = std::atoi(arg(argc, argv, "--fuser", "1"));
+  NNOptions::get().block_len = std::atoi(arg(argc, argv, "--block-len", "16"));
+  NNOptions::get().block_at = std::atoi(arg(argc, argv, "--block-at", "512"));
+  NNOptions::get().split_at = std::atoi(arg(argc, argv, "--split", "0"));
   torch::Device device = torch::kCPU;
   if (device_str == "cuda" || (device_str == "auto" && torch::cuda::is_available()))
     device = torch::kCUDA;
 
-  const int total = 2 * deals;
+  // --positions FILE: counterfactual playouts. One position per line:
+  //   first h0[13] h1[13] n hist[n] moveA moveB
+  // (h0/h1 = the DEALT hands, rank counts). Game 2i replays hist then plays moveA,
+  // game 2i+1 plays moveB; the rest is played out by both nets. "A" = the seat that
+  // plays moveA/moveB, so --dump's "A won" is that seat's result. Needs --model-b.
+  struct Pos { int first; std::array<int, 13> h[2]; std::vector<int> hist; int arm[2]; };
+  std::vector<Pos> positions;
+  if (const std::string pf = arg(argc, argv, "--positions", ""); !pf.empty()) {
+    std::FILE *f = std::fopen(pf.c_str(), "r");
+    if (!f) { std::fprintf(stderr, "cannot open %s\n", pf.c_str()); return 2; }
+    Pos p; int n;
+    while (std::fscanf(f, "%d", &p.first) == 1) {
+      for (int k = 0; k < 2; ++k) for (int r = 0; r < 13; ++r) std::fscanf(f, "%d", &p.h[k][r]);
+      std::fscanf(f, "%d", &n); p.hist.assign(n, 0);
+      for (int &m : p.hist) std::fscanf(f, "%d", &m);
+      std::fscanf(f, "%d %d", &p.arm[0], &p.arm[1]);
+      positions.push_back(p);
+    }
+    std::fclose(f);
+    if (!b_is_seq) { std::fprintf(stderr, "--positions needs --model-b\n"); return 2; }
+    std::printf("positions: %zu from %s\n", positions.size(), pf.c_str());
+    deals = (int)positions.size();
+  }
+  const int total = positions.empty() ? 2 * deals : 2 * (int)positions.size();
   const int pool = std::min(slots_n, total);
 
   NNEvaluator nnA(model_a, device, /*max_slots=*/pool, use_kv_cache);
@@ -204,6 +286,7 @@ int main(int argc, char **argv) {
 
   std::vector<char> a_won(total, 0);  // result per game index
   std::vector<ESlot> slots(pool);
+  std::vector<std::vector<int>> played(total);  // moves per game, for --dump
   int next_game = 0;
 
   auto start_game = [&](ESlot &s) -> bool {
@@ -211,9 +294,11 @@ int main(int argc, char **argv) {
     s.gidx = next_game++;
     const int deal = s.gidx / 2, swap = s.gidx % 2;
     s.seat_a = swap;  // A plays seat 0 in swap 0, seat 1 in swap 1
-    s.rng.seed(base_seed + (unsigned)deal);  // same shuffle for both swaps -> paired
+    // Same shuffle for both swaps -> paired. The seed is spread out first: with
+    // base_seed + deal, nearby --seed values replayed almost the same deals.
+    s.rng.seed(base_seed * 0x9E3779B9u + (unsigned)deal);
     s.game = Game();
-    s.game.shuffle_deal(s.rng);
+    if (positions.empty()) s.game.shuffle_deal(s.rng);
     s.tree[0].reset(); s.tree[1].reset();
     s.cpu.reset();
     if (!b_is_az) {
@@ -221,6 +306,19 @@ int main(int argc, char **argv) {
       s.cpu->accept_deal(s.game, 1 - s.seat_a);
     }
     s.history.clear();
+    if (!positions.empty()) {
+      const Pos &p = positions[deal];
+      s.game = Game(p.h[0], p.h[1], std::array<int, 13>{}, Move(Move::Combination::kPass), p.first);
+      for (int m : p.hist) { s.game.apply_move(m); s.history.push_back(m); }
+      s.seat_a = s.game.current_player();
+      const int m = p.arm[swap];
+      const auto legal = s.game.get_legal_moves();
+      if (std::find(legal.begin(), legal.end(), m) == legal.end()) {
+        std::fprintf(stderr, "position %d: move %d not legal\n", deal, m);
+        std::exit(3);
+      }
+      s.game.apply_move(m); s.history.push_back(m);
+    }
     s.prefix_dirty_a = s.prefix_dirty_b = true;
     s.mover = 0; s.sims_done = 0;
     s.active = true; s.searching = false; s.waiting = false; s.done = false;
@@ -252,18 +350,27 @@ int main(int argc, char **argv) {
   auto advance = [&](ESlot &s, int idx, Flush &fl) -> void {
     for (;;) {
       if (!s.active) {
+        if (threads > 1) return;  // refilled between parallel passes, in slot order
         if (!start_game(s)) return;
         continue;
       }
       if (s.waiting) {
         if (!s.result_ready) return;  // parked until the batch flush
-        s.tree[s.pending_seat]->apply_eval(s.neval);
-        s.result_ready = false; s.waiting = false; ++s.sims_done;
+        if (s.ending) {
+          s.result_ready = false; s.waiting = false;
+          s.tree[s.pending_seat]->finalize_with(s.forced, s.neval);
+          commit_move(s, s.tree[s.pending_seat]->best_move(), /*from_cpu=*/false);
+          s.searching = s.ending = false;
+          continue;
+        }
+        s.tree[s.pending_seat]->apply_looks(s.neval);
+        s.result_ready = false; s.waiting = false; s.sims_done += (int)s.neval.size();
         continue;
       }
       if (s.game.is_over()) {
         s.winner = s.game.get_winner();
         a_won[s.gidx] = (s.winner == s.seat_a) ? 1 : 0;
+        played[s.gidx] = s.history;
         s.active = false;
         continue;  // start next game (or finish)
       }
@@ -287,14 +394,36 @@ int main(int argc, char **argv) {
         SearchState st = mover_state(s.game, mover);
         // Match the play path's root-skip: definitive (hand-emptying / opp-1
         // tablebase / forced-win) positions are played without search.
-        if (auto d = az_definitive_move(st, /*allow_forced_win=*/true)) {
+        az_prof::Timer t_def(c_defin);
+        auto d = az_definitive_move(st, /*allow_forced_win=*/true);
+        t_def.stop();
+        if (d) {
           commit_move(s, *d, /*from_cpu=*/false);
           continue;
         }
         unsigned tseed = base_seed ^ (0x9E3779B9u * (unsigned)(s.gidx * 2 + mover));
         if (!s.tree[mover])
           s.tree[mover] = std::make_unique<Search>(
-              st, s.history, SearchConfig{1.5f, seat_sims, tseed, false});
+              st, s.history, [&] {
+                SearchConfig sc{1.5f, seat_sims, tseed, false};
+                sc.depth2 = useA ? depth2_a : depth2_b;
+                sc.skip_replies = useA ? skip_a : skip_b;
+                sc.blocks = useA ? blocks_a : blocks_b;
+                sc.block_min = block_min;
+                sc.broad = useA ? broad_a : broad_b;
+                sc.line_cut = useA ? line_cut_a : line_cut_b;
+                sc.move_cut = useA ? move_cut_a : move_cut_b;
+                sc.contender_gap = useA ? gap_a : gap_b;
+                sc.skip_moves = useA ? skip_moves_a : skip_moves_b;
+                sc.tie_margin = useA ? tie_a : tie_b;
+                sc.ucb_c = useA ? ucb_a : ucb_b;
+                sc.flip_spread = useA ? flip_a : flip_b;
+                sc.flip_group = useA ? flip_group_a : flip_group_b;
+                sc.endgame = useA ? endgame_a : endgame_b;
+                sc.endgame_opp1 = endgame_opp1;
+                sc.endgame_calls = endgame_calls;
+                return sc;
+              }());
         else
           s.tree[mover]->advance_root(st, s.history);
         s.mover = mover; s.sims_done = 0; s.searching = true;
@@ -302,7 +431,9 @@ int main(int argc, char **argv) {
         // extension may eval against it before any batched flush happens
         // (zero-eval decisions on fully reused subtrees). Prefix encodes are
         // one per decision (cheap next to sims evals), so unbatched is fine.
-        if (useA) {
+        if (batch_small) {
+          // refreshed at the flush, together with the other slots'
+        } else if (useA) {
           if (s.prefix_dirty_a) {
             nnA.set_prefixes({idx}, {&s.history});
             s.prefix_dirty_a = false;
@@ -315,21 +446,51 @@ int main(int argc, char **argv) {
         }
       }
       bool pushed = false;
-      while (s.sims_done < seat_sims) {
-        LeafRequest req = s.tree[mover]->select_leaf();
-        if (!req.needs_eval) { ++s.sims_done; continue; }
-        s.pending = std::move(req); s.pending_seat = mover;
+      while (s.tree[mover]->wants_more(s.sims_done)) {
+        s.ask = s.tree[mover]->select_looks();
+        if (s.ask.empty()) { ++s.sims_done; continue; }
+        s.pending_seat = mover;
         s.waiting = true;
-        if (useA) { fl.aF.push_back(std::move(s.pending.feat)); fl.aS.push_back(idx); }
-        else if (b_is_seq) { fl.bF.push_back(std::move(s.pending.feat)); fl.bS.push_back(idx); }
-        else { fl.lF.push_back(std::move(s.pending.feat)); fl.lS.push_back(idx); }
+        s.neval.clear();
+        if (!batch_small) {
+          for (auto &f : s.ask) {
+            if (useA) { fl.aF.push_back(std::move(f)); fl.aS.push_back(idx); }
+            else if (b_is_seq) { fl.bF.push_back(std::move(f)); fl.bS.push_back(idx); }
+            else { fl.lF.push_back(std::move(f)); fl.lS.push_back(idx); }
+          }
+          s.ask.clear();
+        }
         pushed = true;
         break;
       }
       if (pushed) return;  // parked until the batch flush
+      {
+        LookStats &ls = look_stats[useA ? 0 : 1];
+        const int p1 = s.tree[mover]->phase1_looks();
+        ++ls.decisions;
+        ls.looks += s.sims_done;
+        ls.over += s.sims_done > seat_sims;
+        ls.phase1 += p1 < 0 ? s.sims_done : p1;
+        for (long m = ls.most; s.sims_done > m && !ls.most.compare_exchange_weak(m, s.sims_done);) {}
+      }
+      if (batch_small) {
+        s.forced = s.tree[mover]->forced_requests();
+        if (s.forced.empty()) {
+          s.tree[mover]->finalize_with({}, {});
+          commit_move(s, s.tree[mover]->best_move(), /*from_cpu=*/false);
+          s.searching = false;
+          continue;
+        }
+        s.ask = s.forced;
+        s.pending_seat = mover;
+        s.neval.clear();
+        s.ending = s.waiting = true;
+        return;
+      }
       // sims complete -> commit the move. finalize(&ev) runs the NN-valued
       // forced-move extension (matches run()); the few forced leaves evaluate
       // synchronously against this slot's prefix (rare, un-batched is fine).
+      az_prof::Timer t_fin(c_final);
       if (useA) {
         if (det_eval) {
           DetSlotEval ev(nnA, idx, *det_eval, det_n, det_rng);
@@ -344,23 +505,54 @@ int main(int argc, char **argv) {
       } else {
         s.tree[mover]->finalize(legB.get());
       }
+      t_fin.stop();
       commit_move(s, s.tree[mover]->best_move(), /*from_cpu=*/false);
       s.searching = false;
     }
   };
 
   auto t0 = std::chrono::steady_clock::now();
+  az_prof::Timer t_total(c_total);
   // Prime slots.
   for (auto &s : slots) start_game(s);
 
   for (;;) {
     Flush fl;
     bool any_active = false;
-    for (int i = 0; i < pool; ++i) {
-      ESlot &s = slots[i];
-      if (s.active || next_game < total) any_active = true;
-      advance(s, i, fl);
+    az_prof::Timer t_adv(c_advance);
+    for (int i = 0; i < pool; ++i)
+      if (slots[i].active || next_game < total) any_active = true;
+    if (threads > 1) {
+      for (;;) {
+#pragma omp parallel for schedule(dynamic, 8) num_threads(threads)
+        for (int i = 0; i < pool; ++i) advance(slots[i], i, fl);
+        bool refilled = false;
+        for (int i = 0; i < pool && next_game < total; ++i)
+          if (!slots[i].active) refilled |= start_game(slots[i]);
+        if (!refilled) break;
+      }
+    } else {
+      for (int i = 0; i < pool; ++i) advance(slots[i], i, fl);
     }
+    if (batch_small) {
+      std::vector<int> rs[2];
+      std::vector<const std::vector<int> *> rh[2];
+      for (int i = 0; i < pool; ++i) {
+        ESlot &s = slots[i];
+        if (s.ask.empty()) continue;
+        const bool a = s.pending_seat == s.seat_a;
+        bool &dirty = a ? s.prefix_dirty_a : s.prefix_dirty_b;
+        if (dirty) { rs[!a].push_back(i); rh[!a].push_back(&s.history); dirty = false; }
+        for (auto &f : s.ask) {
+          (a ? fl.aF : fl.bF).push_back(std::move(f));
+          (a ? fl.aS : fl.bS).push_back(i);
+        }
+        s.ask.clear();
+      }
+      nnA.set_prefixes(rs[0], rh[0]);
+      nnB->set_prefixes(rs[1], rh[1]);
+    }
+    t_adv.stop();
     if (fl.empty()) {
       if (!any_active) break;       // all games finished
       bool still = false;
@@ -389,27 +581,46 @@ int main(int argc, char **argv) {
         for (size_t i = 0; i < dv.size(); ++i) r[i].value = dv[i];
       }
       for (size_t i = 0; i < fl.aS.size(); ++i) {
-        slots[fl.aS[i]].neval = r[i];
+        slots[fl.aS[i]].neval.push_back(r[i]);
         slots[fl.aS[i]].result_ready = true;
       }
     }
     if (!fl.bF.empty()) {
       auto r = nnB->eval_batch(fl.bS, fl.bF);
       for (size_t i = 0; i < fl.bS.size(); ++i) {
-        slots[fl.bS[i]].neval = r[i];
+        slots[fl.bS[i]].neval.push_back(r[i]);
         slots[fl.bS[i]].result_ready = true;
       }
     }
     if (!fl.lF.empty()) {
       auto r = legB->eval_batch(fl.lF);
       for (size_t i = 0; i < fl.lS.size(); ++i) {
-        slots[fl.lS[i]].neval = r[i];
+        slots[fl.lS[i]].neval.push_back(r[i]);
         slots[fl.lS[i]].result_ready = true;
       }
     }
   }
   auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::steady_clock::now() - t0).count();
+  t_total.stop();
+  az_prof::report();
+  // --dump FILE: one line per game (index, A won, moves), to compare two builds.
+  for (int i = 0; i < 2; ++i) {
+    const LookStats &l = look_stats[i];
+    if (l.decisions)
+      std::printf("looks %c: %.1f per decision (first phase %.1f), over budget %.1f%%, most %ld\n",
+                  "AB"[i], (double)l.looks / l.decisions, (double)l.phase1 / l.decisions,
+                  100.0 * l.over / l.decisions, (long)l.most);
+  }
+  if (const std::string dump = arg(argc, argv, "--dump", ""); !dump.empty()) {
+    std::FILE *f = std::fopen(dump.c_str(), "w");
+    for (int g = 0; g < total; ++g) {
+      std::fprintf(f, "%d %d", g, (int)a_won[g]);
+      for (int m : played[g]) std::fprintf(f, " %d", m);
+      std::fprintf(f, "\n");
+    }
+    std::fclose(f);
+  }
 
   long a_wins = 0;
   long a_sweep = 0, b_sweep = 0, split = 0;
@@ -438,5 +649,9 @@ int main(int argc, char **argv) {
     else if (sci.hi < 0.5) std::printf("  B sweeps significantly more than A (95%%).\n");
     else std::printf("  sweep ratio not significant at 95%%.\n");
   }
+  if (endgame_a || endgame_b)
+    std::printf("endgame: %ld decisions solved (%ld net calls), %ld fell back\n",
+                az_search::g_eg_solved.load(), az_search::g_eg_calls.load(),
+                az_search::g_eg_fallback.load());
   return 0;
 }

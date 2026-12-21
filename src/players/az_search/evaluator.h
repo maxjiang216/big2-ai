@@ -12,6 +12,7 @@
 // game-history prefix (set once per real turn) and the KV cache.
 
 #include "features.h"
+#include "series.h"
 
 #include <vector>
 
@@ -28,9 +29,14 @@ struct EvalFeatures {
   int opp_size;                 // opponent hand size
   int our_size;                 // searcher hand size
   bool owner_to_move;           // true at our-turn leaves, false at opp-turn
-  int my_pts = 0;               // searcher's series points (constant per game)
-  int opp_pts = 0;              // opponent's series points
+  int my_pts = kSingleGamePts;  // searcher's series points (constant per game)
+  int opp_pts = kSingleGamePts; // opponent's series points
   std::vector<int> path_tokens; // move ids root -> leaf (after the game prefix)
+  // How many of the last moves are this position's own (1, or 2 when a forced pass
+  // follows). Neighbours in a batch with the same slot and the same path before those
+  // may share one net row; they get back only the heads of the side to move.
+  // 0: never share.
+  int own_tokens = 0;
 };
 
 // All four heads of the unified net, from the searcher's (hand-owner's) POV.

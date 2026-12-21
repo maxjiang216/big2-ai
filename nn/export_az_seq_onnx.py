@@ -17,6 +17,8 @@ MCTS recomputes the trunk per leaf, corintho-style):
       policy   [1, 138]
       behavior [1, 458]
       qa       [1, 458]
+      opp_hand [1, 48]   P(opponent holds >= k of each rank), thermometer layout
+                         (training-only aux head; read by the replay's hand view)
 
 The decision hidden is read at sequence index T (= len(tokens)): the trunk
 output is [1, T+1, d] (BOS prepended), so index T is the last row.
@@ -45,7 +47,14 @@ class OnnxWrapper(torch.nn.Module):
         otm = sides[:, 2]
         mpts = sides[:, 3]
         opts = sides[:, 4]
-        return self.m.readout(hidden, hand, oppmax, osz, usz, otm, mpts, opts)
+        x = self.m._readout_x(hidden, hand, oppmax, osz, usz, otm, mpts, opts)
+        return (
+            self.m.value_head(x),
+            self.m.policy_head(x),
+            self.m.behavior_head(x),
+            self.m.qa_head(x),
+            torch.sigmoid(self.m.opp_hand_head(x)),
+        )
 
 
 def main() -> None:
@@ -75,6 +84,9 @@ def main() -> None:
     assert all(
         "margin_head" in k or "opp_hand_head" in k for k in missing
     ), f"unexpected missing keys: {missing}"
+    assert not any(
+        "opp_hand_head" in k for k in missing
+    ), "this model has no trained opp_hand head; the exported opp_hand would be noise"
     model.eval()
     wrapper = OnnxWrapper(model).eval()
 
@@ -93,7 +105,7 @@ def main() -> None:
         args,
         cfg.out,
         input_names=["tokens", "hand", "oppmax", "sides"],
-        output_names=["value", "policy", "behavior", "qa"],
+        output_names=["value", "policy", "behavior", "qa", "opp_hand"],
         dynamic_axes={"tokens": {1: "T"}},
         opset_version=cfg.opset,
         dynamo=False,
@@ -104,7 +116,7 @@ def main() -> None:
     import onnxruntime as ort
 
     sess = ort.InferenceSession(cfg.out, providers=["CPUExecutionProvider"])
-    names = ["value", "policy", "behavior", "qa"]
+    names = ["value", "policy", "behavior", "qa", "opp_hand"]
 
     def check(toks, hd, op, sd, tag):
         feeds = {

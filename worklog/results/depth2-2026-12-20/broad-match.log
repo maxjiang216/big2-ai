@@ -1,0 +1,18 @@
+== broad 200 vs 200
+eval_az_match (batched): A=az:models/climb_seq_champ_group.pt  vs  B=az:models/climb_seq_champ_group.pt  (1500 deals x2, sims=200, slots=2048, cuda)
+looks A: 203.3 per decision (first phase 51.0), over budget 47.3%, most 753
+looks B: 202.0 per decision (first phase 50.1), over budget 2.7%, most 753
+A wins 1493 / 3000 = 0.498  (Wilson 95% CI [0.480, 0.516])  [1m 7s]
+  overall: not significant at 95% (CI straddles 50%).
+sweeps: A=99  B=106  split=1295  (matches=1500)
+  A sweep share 99/205 = 0.483  (Wilson 95% CI [0.415, 0.551])
+  sweep ratio not significant at 95%.
+== broad 350 vs 200, equal time
+eval_az_match (batched): A=az:models/climb_seq_champ_group.pt  vs  B=az:models/climb_seq_champ_group.pt  (1500 deals x2, sims=350, slots=2048, cuda)
+looks A: 351.6 per decision (first phase 49.9), over budget 42.5%, most 986
+looks B: 202.3 per decision (first phase 50.7), over budget 2.8%, most 986
+A wins 1512 / 3000 = 0.504  (Wilson 95% CI [0.486, 0.522])  [1m 21s]
+  overall: not significant at 95% (CI straddles 50%).
+sweeps: A=97  B=85  split=1318  (matches=1500)
+  A sweep share 97/182 = 0.533  (Wilson 95% CI [0.461, 0.604])
+  sweep ratio not significant at 95%.

@@ -1,12 +1,15 @@
 # Big 2 — play the AI (web)
 
-A static browser game where you play Big 2 against the **AlphaZero neural-net
-player** (the `az_seq` history-transformer + MCTS). Inference runs entirely in
-your browser via **ONNX Runtime Web** inside a **Web Worker** — no backend.
+A static browser game where you play Big 2 against the **AlphaZero-style neural-net
+player**: the `az_seq` history transformer, gen-20 champion of the December 2026
+self-play climb (`models/climb2_seq_champ.pt`), with the depth-2 search (every
+move against every likely reply, then more looks for the close moves; up to 1000
+looks or 2.5 s per move). Inference runs entirely in your browser via **ONNX
+Runtime Web** inside a **Web Worker**; no backend.
 
-The net beats the previous web AI (`typed_search` v5 tables) ~57% head-to-head
-and the greedy baseline ~0.74 (paired), validated end-to-end in Node
-(`test_play.mjs`).
+The CPU plays each hand to win that hand (single-game net, trained at 49-49).
+After a hand, **Replay** shows the CPU's reasoning for every move and the net's
+guess at both hands.
 
 ## Layout
 
@@ -15,15 +18,20 @@ web/
   index.html        # markup + loading screen
   style.css
   cardgame.js       # game UI / rules (module); tracks the move-id history, calls the worker
+  rules.js          # the UI's card rules: what a selection is, what beats what
   ai.js             # module: spawns worker.js, exposes window.Big2 (async selectMove)
   engine.js         # data-driven Big2 engine (legality, encoding, composition, grouping)
   mcts.js           # plain-tree MCTS — port of src/players/az_search/az_search.cpp
   opp1.js           # exact opp-1-card endgame solver — port of src/core/opp1_solver
+  replay.js         # post-game replay: both hands open, what the CPU's search was thinking
   worker.js         # Web Worker: ONNX Runtime Web (WASM) + MCTS, runs the net per leaf
   model.onnx        # az_seq champion exported to ONNX (nn/export_az_seq_onnx.py)
   az_moves.json     # per-move static table (bin/az_moves_gen) — C++ single source of truth
   series_v_gen5.json # 50x50 series win-prob table v[a][b] (from data/series_v_gen5.csv)
   test_play.mjs     # Node strength harness (onnxruntime-node): MCTS vs greedy/random
+  test_rules.mjs    # Node test: rules.js agrees with the move table for every move pair
+  test_value_scale.mjs # Node test: no position is worth more than winning it now
+  test_replay.mjs   # Node test: search summaries + move labels shown in the replay
   test_opp1.mjs     # Node test: opp1.js solver vs brute-force optimum (node web/test_opp1.mjs)
 ```
 
@@ -43,12 +51,24 @@ and the MCTS win/loss backup values become `series_value_after_win(...)` from
 `model.onnx`, `engine.js`, `mcts.js` and `az_moves.json` are all derived from
 the C++ engine, so the browser player cannot drift from `az_search`.
 
+## Replay and CPU thinking
+
+After a hand, **Replay & CPU thinking** steps through every move with both hands
+face up. At CPU turns it shows the search that actually chose the move
+(`Search.explain()` in `mcts.js`): each candidate's policy prior ("first
+instinct"), visits and estimated series win chance, the replies it expected from
+you against the one you made, and the line it expected. **Think 5× longer**
+re-searches the position with 2500 looks (the replay normally uses 500); on your own turns you can ask what the
+CPU would have played from your seat. **Save as file** exports the hand and all
+the search data as JSON.
+
 ## Regenerating the model + tables
 
 From the repo root:
 
 ```bash
-uv run python -m nn.export_az_seq_onnx --model models/az_seq.pt --out web/model.onnx
+uv run python -m nn.export_az_seq_onnx --model models/climb2_seq_champ.pt --out web/model.onnx
+# then bump the ?v= tag on MODEL_URL in worker.js (model.onnx is cached as immutable)
 make az_moves_gen && ./bin/az_moves_gen > web/az_moves.json
 # series win-prob table (50x50 v[a][b]) -> compact JSON:
 python3 -c "import csv,json; v=[[0.0]*50 for _ in range(50)]; [v.__getitem__(int(r[0])).__setitem__(int(r[1]),round(float(r[2]),6)) for r in csv.reader(open('data/series_v_gen5.csv')) if r and r[0][:1].isdigit()]; json.dump(v,open('web/series_v_gen5.json','w'),separators=(',',':'))"

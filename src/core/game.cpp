@@ -38,7 +38,12 @@ void Game::shuffle_deal(std::mt19937 &rng) {
   discard_pile_.fill(0);
   hand_size_[0] = 16;
   hand_size_[1] = 16;
+  // Seat 0 opens on purpose, whatever it holds. In a series the last winner opens, so who
+  // opens is close to random; single games model that, and hands are dealt at random, so a
+  // fixed seat is the same as a random one. Only a series' first game uses the 3 of spades
+  // (sample_first_player_3s, then set_first_player).
   current_player_ = 0;
+  last_move_ = Move(Move::Combination::kPass);  // nothing on the table yet
 }
 
 int Game::current_player() const { return current_player_; }

@@ -146,3 +146,8 @@ analysis/sample_games.md
 !README.md
 !DEVLOG.md
 !ROADMAP.md
+
+# Review queue built by scripts/make_review.sh
+web/review-data.json
+bin-tie/
+build-tie/

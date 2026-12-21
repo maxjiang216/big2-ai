@@ -36,7 +36,7 @@ import torch
 import torch.nn.functional as F
 
 from nn.dataset_seq import make_seq_split
-from nn.model_az_seq import Big2NetSeqAZ, load_token_feats
+from nn.model_az_seq import Big2NetNoHistAZ, Big2NetSeqAZ, load_token_feats
 from nn.model_az import load_compose_matrix
 from nn.train_az import (
     _cur_lr,
@@ -153,13 +153,16 @@ def train(cfg) -> None:
         f"player rows={tl.n_p:,}/{vl.n_p:,}  opp rows={tl.n_o:,}/{vl.n_o:,}"
     )
 
-    model = Big2NetSeqAZ(
-        load_token_feats(),
-        d_model=cfg.d_model,
-        n_layers=cfg.layers,
-        n_heads=cfg.heads,
-        d_ff=cfg.d_ff,
-    ).to(device)
+    if cfg.net == "nohist":
+        model = Big2NetNoHistAZ(load_token_feats(), d_model=cfg.d_model).to(device)
+    else:
+        model = Big2NetSeqAZ(
+            load_token_feats(),
+            d_model=cfg.d_model,
+            n_layers=cfg.layers,
+            n_heads=cfg.heads,
+            d_ff=cfg.d_ff,
+        ).to(device)
     if cfg.init:
         # Warm-start from a TorchScript checkpoint (the champion): inherit the
         # teacher-bootstrapped weights instead of restarting from random init,
@@ -260,6 +263,12 @@ def main() -> None:
         type=int,
         default=256,
         help="games per batch (~20-25 sample rows per game)",
+    )
+    p.add_argument(
+        "--net",
+        choices=["seq", "nohist"],
+        default="seq",
+        help="seq: reads every move so far; nohist: only the play on the table",
     )
     p.add_argument("--d-model", type=int, default=128)
     p.add_argument("--layers", type=int, default=3)

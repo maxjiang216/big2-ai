@@ -1,0 +1,7 @@
+✓ bin/az_selfplay
+✓ bin/eval_az_match
+== answer buffers given back
+games at once 2048, trigger 512, threads 8: | batches 2920 rows 2724.8 57.17 s | peak RAM 2382 MB, GPU 1630 MB, exit 0
+games at once 512, trigger 128, threads 8: | batches 9011 rows 883.0 86.03 s | peak RAM 1755 MB, GPU 1054 MB, exit 0
+== the same with one malloc arena
+games at once 2048, trigger 512, threads 8: | batches 2952 rows 2695.6 73.84 s | peak RAM 2385 MB, GPU 1805 MB, exit 0

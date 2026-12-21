@@ -80,6 +80,10 @@ def _ragged_np(col) -> tuple[np.ndarray, np.ndarray]:
     return flat, off
 
 
+# Both players' points in a game played on its own (kSingleGamePts in series.h).
+SINGLE_GAME_PTS = 49
+
+
 class SeqData:
     """All generations' (games, player, opp) parquets merged into flat arrays.
 
@@ -129,12 +133,18 @@ class SeqData:
                 )  # [G, 2] seat-indexed series points at game start
             else:
                 pts = np.zeros((int(keep.sum()), 2), dtype=np.int64)  # legacy data
-            g_pts.append(pts)
             # game_id -> merged game row for THIS file's samples
             row_of_gid = {int(g): base + j for j, g in enumerate(gid[kept_rows])}
             p_parts.append(self._load_samples(pp, row_of_gid, player=True))
+            # Files from before 2026-12-20 store single games as 0-0. A plain win/loss
+            # target is the series target at 49-49, where any win ends the series.
+            if not pts.any() and np.isin(p_parts[-1]["value"], (0.0, 1.0)).all():
+                pts = np.full_like(pts, SINGLE_GAME_PTS)
+            g_pts.append(pts)
             o_parts.append(self._load_samples(op, row_of_gid, player=False))
             base += len(kept_rows)
+            if i == 0:
+                self.n_newest = base  # game rows [0, n_newest) are from file 0
 
         self.tokens = torch.from_numpy(np.concatenate(g_tok))  # [G, 64] int16
         self.glen = torch.from_numpy(np.concatenate(g_len).astype(np.int64))
@@ -246,6 +256,18 @@ class SeqData:
             assert (16 - own_played == d["usz"]).all(), f"{name}: our_size replay"
             assert (16 - opp_played == d["osz"]).all(), f"{name}: opp_size replay"
             assert (d["hist"] <= self.glen.numpy()[d["grow"]]).all()
+            # Every row of a game must carry that game's own result: the same
+            # winner-side value throughout, and exactly 1 for win/loss targets.
+            won = d["owner"] == self.winner.numpy()[d["grow"]]
+            v = np.where(won, d["value"], 1.0 - d["value"])
+            lo, hi = np.full(self.G, np.inf), np.full(self.G, -np.inf)
+            np.minimum.at(lo, d["grow"], v)
+            np.maximum.at(hi, d["grow"], v)
+            seen = hi >= lo
+            assert (hi[seen] - lo[seen] < 1e-4).all(), f"{name}: mixed game results"
+            if np.isin(d["value"], (0.0, 1.0)).all():
+                assert won[d["value"] == 1.0].all(), f"{name}: value != winner"
+                assert not won[d["value"] == 0.0].any(), f"{name}: value != winner"
 
     def _sort_and_index(self) -> None:
         """Sort samples by game row and build per-game CSR offsets, so a batch
@@ -500,16 +522,16 @@ def make_seq_split(
     validate: bool = True,
     series_v: str | None = None,
 ) -> tuple[SeqLoader, SeqLoader]:
-    """(train_loader, val_loader) split by GAME over the merged dataset. When
-    series_v is given, per-game natural-frequency importance weights are attached
+    """(train_loader, val_loader) split by GAME. Validation games come only from the
+    newest file: a net warm-started from an earlier generation has already trained on
+    older games, so they would make it look better than it is. When series_v is given, per-game natural-frequency importance weights are attached
     (else all weights are 1)."""
     data = SeqData(triples, mix_decay=mix_decay, seed=seed, validate=validate)
     if series_v:
         data.compute_game_weights(series_v)
     rng = np.random.default_rng(seed)
-    perm = rng.permutation(data.G)
-    n_val = max(1, int(data.G * val_frac))
-    val_rows, train_rows = perm[:n_val], perm[n_val:]
+    val_rows = rng.permutation(data.n_newest)[: max(1, int(data.n_newest * val_frac))]
+    train_rows = np.setdiff1d(np.arange(data.G), val_rows)
     return (
         SeqLoader(data, train_rows, batch_games, device, shuffle=True),
         SeqLoader(data, val_rows, batch_games, device, shuffle=False),

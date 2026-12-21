@@ -1,0 +1,62 @@
+{
+ "355": {
+  "freq": 0.022054815002242746,
+  "best_concept": "osz",
+  "best_corr": 0.04401510356201122
+ },
+ "967": {
+  "freq": 0.0092815163260377,
+  "best_concept": "our_pairs",
+  "best_corr": 0.04501900452487371
+ },
+ "132": {
+  "freq": 0.014091343002058726,
+  "best_concept": "lead",
+  "best_corr": 0.05007658544751003
+ },
+ "723": {
+  "freq": 0.005962252866688902,
+  "best_concept": "side",
+  "best_corr": 0.051732415413327626
+ },
+ "761": {
+  "freq": 0.008352214567495141,
+  "best_concept": "our_pairs",
+  "best_corr": 0.05342515626141901
+ },
+ "447": {
+  "freq": 0.004119751112746846,
+  "best_concept": "our_max_rank",
+  "best_corr": 0.05622902958442856
+ },
+ "145": {
+  "freq": 0.0074827193577696755,
+  "best_concept": "trick_single",
+  "best_corr": 0.05640457341221489
+ },
+ "144": {
+  "freq": 0.00684094908392469,
+  "best_concept": "plays_diff",
+  "best_corr": 0.05677848673977412
+ },
+ "371": {
+  "freq": 0.012978021093309717,
+  "best_concept": "our_plays",
+  "best_corr": 0.05888018552599954
+ },
+ "573": {
+  "freq": 0.0037747133311097567,
+  "best_concept": "osz",
+  "best_corr": 0.05983554791486335
+ },
+ "828": {
+  "freq": 0.05262516245528885,
+  "best_concept": "trick_pair",
+  "best_corr": 0.47648365485276556
+ },
+ "652": {
+  "freq": 0.0656951936237018,
+  "best_concept": "opp_max_rank",
+  "best_corr": 0.4752050249012479
+ }
+}

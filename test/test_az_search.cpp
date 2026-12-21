@@ -10,11 +10,14 @@
 #include "util.h"
 
 #include <algorithm>
+#include <map>
 #include <array>
 #include <cassert>
 #include <cmath>
 #include <functional>
 #include <initializer_list>
+#include <random>
+#include <vector>
 #include <utility>
 
 namespace {
@@ -321,6 +324,62 @@ void test_tablebase_oracle() {
   assert(me && *me == kSINGLE_START + 12);
 }
 
+// Every proven win holds against real opponent hands: deal them cards consistent
+// with what we see, let them play at random (passes included), follow the proof
+// each turn, and we must go out with them holding at least the promised count.
+void test_proven_wins_hold() {
+  std::mt19937 rng(77);
+  int proven = 0, answered = 0, games = 0;
+  for (int i = 0; i < 20000 && proven < 400; ++i) {
+    std::vector<int> deck;
+    for (int r = 0; r < 13; ++r)
+      for (int c = 0; c < max_cards_in_deck_for_rank(r); ++c) deck.push_back(r);
+    std::shuffle(deck.begin(), deck.end(), rng);
+    std::array<int, 13> ours{}, theirs{}, discard{};
+    const int no = 1 + (int)(rng() % 8), nt = 2 + (int)(rng() % 9), nd = (int)(rng() % 20);
+    std::size_t at = 0;
+    for (int k = 0; k < no; ++k) ++ours[deck[at++]];
+    for (int k = 0; k < nt; ++k) ++theirs[deck[at++]];
+    for (int k = 0; k < nd; ++k) ++discard[deck[at++]];
+    int last = kPASS;
+    if (rng() % 2) {  // they have just led something
+      auto leads = compute_legal_moves(theirs, kPASS);
+      const int m = leads[rng() % leads.size()];
+      if (MOVE_TO_CARDS[m][13] >= nt) continue;
+      for (int r = 0; r < 13; ++r) { theirs[r] -= MOVE_TO_CARDS[m][r]; discard[r] += MOVE_TO_CARDS[m][r]; }
+      last = m;
+    }
+    auto size = [](const std::array<int, 13> &h) { int n = 0; for (int c : h) n += c; return n; };
+    const ForcedWin w = prove_forced_win(ours, discard, size(theirs), last, 1);
+    if (w.move < 0) continue;
+    ++proven;
+    answered += last != kPASS;
+    // Other hands they could hold: reshuffle the unseen cards.
+    std::vector<int> unseen;
+    for (int r = 0; r < 13; ++r)
+      for (int c = 0; c < max_cards_in_deck_for_rank(r) - ours[r] - discard[r]; ++c) unseen.push_back(r);
+    for (int g = 0; g < 20; ++g) {
+      std::shuffle(unseen.begin(), unseen.end(), rng);
+      std::array<int, 13> h = ours, t{}, d = discard;
+      for (int k = 0; k < size(theirs); ++k) ++t[unseen[k]];
+      int trick = last;
+      for (;;) {
+        const ForcedWin now = prove_forced_win(h, d, size(t), trick, 1);
+        assert(now.move >= 0 && now.opp_left >= w.opp_left);  // the proof never lapses
+        for (int r = 0; r < 13; ++r) { h[r] -= MOVE_TO_CARDS[now.move][r]; d[r] += MOVE_TO_CARDS[now.move][r]; }
+        if (size(h) == 0) { assert(size(t) >= w.opp_left); break; }
+        auto replies = compute_legal_moves(t, now.move);
+        const int r = replies[rng() % replies.size()];
+        for (int k = 0; k < 13; ++k) { t[k] -= MOVE_TO_CARDS[r][k]; d[k] += MOVE_TO_CARDS[r][k]; }
+        assert(size(t) > 0);  // they never go out
+        trick = r;  // kPASS: we lead
+      }
+      ++games;
+    }
+  }
+  assert(proven >= 400 && answered >= 50 && games == 20 * proven);
+}
+
 void test_forced_win_extension() {
   // Lead, we hold single '2' + single '3'. The 2 is unbeatable only if the
   // opponent cannot bomb it: bury all three aces in the discard (no ace bomb)
@@ -338,16 +397,17 @@ void test_forced_win_extension() {
 }
 
 void test_forced_move_expansion() {
-  // Lead hand {3, 4, 2}, opp has 2 cards. The single '2' is unbeatable (highest
-  // single; opp can't hold a 4-bomb with 2 cards), but playing it is NOT a proven
-  // win (opp may beat our 3/4 afterward), so find_forced_win does not fire. With
+  // Lead hand {3, 4, 5, 2}, opp has 2 cards. The single '2' is unbeatable (highest
+  // single; opp can't hold a 4-bomb with 2 cards), but the hand is NOT a proven
+  // win (opp may beat two of our low singles), so the proof does not fire. ({3, 4, 2}
+  // is one: lead the 3 and answer whatever beats it with the 2.) With
   // sims=0 the search contributes nothing, so any value/move here comes purely
   // from the NN-valued forced-move expansion. The stub values the post-'2'
-  // (size-2) position at 0.9, so the extension must raise the root to ~0.9 and
+  // (size-3) position at 0.9, so the extension must raise the root to ~0.9 and
   // commit the single '2'.
-  SearchState root{counts({{0, 1}, {1, 1}, {12, 1}}), 2, {}, kPASS, kUs};
+  SearchState root{counts({{0, 1}, {1, 1}, {2, 1}, {12, 1}}), 2, {}, kPASS, kUs};
   StubEval ev;
-  ev.pv = [](const EvalFeatures &f) { return f.our_size == 2 ? 0.9f : 0.3f; };
+  ev.pv = [](const EvalFeatures &f) { return f.our_size == 3 ? 0.9f : 0.3f; };
   Search s(root, {}, {1.5f, /*sims=*/0});
   s.run(ev);
   assert(std::abs(s.root_value() - 0.9f) < 1e-4);
@@ -355,7 +415,7 @@ void test_forced_move_expansion() {
 
   // Negative control: at a RESPONSE position (we lack the initiative) the
   // extension must not fire — nothing to force.
-  SearchState resp{counts({{0, 1}, {1, 1}, {12, 1}}), 2, counts({{2, 1}}),
+  SearchState resp{counts({{0, 1}, {1, 1}, {2, 1}, {12, 1}}), 2, counts({{3, 1}}),
                    kSINGLE_START, kUs};
   StubEval ev2;
   ev2.pv = [](const EvalFeatures &) { return 0.9f; };
@@ -479,11 +539,12 @@ void test_leaf_path_tokens() {
 }
 
 void test_fused_pass_tokens() {
-  // Lead with {3, 2}, opp holds 2 cards, all three aces discarded: after our
+  // Lead with {3, 4, 5, 2}, opp holds 2 cards, all three aces discarded: after our
   // single '2' the opponent provably cannot respond (no higher single, no bomb
   // possible) -> the transition fuses the forced pass. The edge must be marked
   // fused and any deeper leaf's token stream must contain {single2, kPASS}.
-  SearchState root{counts({{0, 1}, {12, 1}}), 2, counts({{11, 3}}), kPASS, kUs};
+  // (With fewer low cards the root is a proven win and is never searched.)
+  SearchState root{counts({{0, 1}, {1, 1}, {2, 1}, {12, 1}}), 2, counts({{11, 3}}), kPASS, kUs};
   StubEval ev;
   ev.capture = true;
   Search s(root, {}, {1.5f, 64});
@@ -541,10 +602,11 @@ void test_advance_root_reuse() {
   const long visited_n = kept->child->N;
 
   const std::size_t before = s.num_nodes();
-  s.advance_root(visited, edge_suffix(*kept));
+  const std::vector<int> suffix = edge_suffix(*kept);  // `kept` is gone after this
+  s.advance_root(visited, suffix);
   assert(s.num_nodes() <= before);            // kept subtree reused; rest freed
   assert(s.root_n() == visited_n);            // prior visits preserved
-  assert(s.history() == edge_suffix(*kept));
+  assert(s.history() == suffix);
 
   // A history that diverges from every resolved edge discards the whole tree:
   // only a fresh, unvisited root remains.
@@ -589,6 +651,20 @@ void test_advance_root_gc() {
   };
 
   assert(run_and_advance(123u) == run_and_advance(123u));  // GC preserves determinism
+}
+
+// A game on its own is the 49-49 game of a series: any win or loss ends it.
+void test_single_game_is_49_49() {
+  const SearchState s{counts({{0, 2}, {5, 1}}), 3, {}, kPASS, kUs};
+  assert(s.my_pts == 49 && s.opp_pts == 49);
+  SeriesTable t;
+  t.loaded = true;
+  for (auto &row : t.v) row.fill(0.3f);
+  for (int cards = 1; cards <= 16; ++cards)
+    assert(series_value_after_win(t, s.my_pts, s.opp_pts, cards) == 1.0f);
+  Search search(s, {}, SearchConfig{});
+  const LeafRequest r = search.select_leaf();
+  assert(r.needs_eval && r.feat.my_pts == 49 && r.feat.opp_pts == 49);
 }
 
 void test_series_values() {
@@ -657,9 +733,522 @@ void test_opp1_series_pin() {
   assert(!m2);
 }
 
+// Answers opponent nodes with fixed logits and per-move values.
+struct OppEval : Evaluator {
+  NetEval e;
+  NetEval eval(const EvalFeatures &) override { return e; }
+};
+
+// The opponent holds 5 cards and can bomb 3333 bare (we then go out with AAA) or with a
+// kicker (they go out). The two must not share one representative.
+void test_terminal_bomb_is_its_own_edge() {
+  auto discard = counts({{1, 2}, {2, 2}, {3, 2}, {4, 2}, {5, 2}, {6, 2}, {7, 2},
+                         {8, 2}, {9, 4}, {10, 4}});
+  SearchState root{counts({{11, 3}}), 5, discard, kDOUBLE_START + 10, kOpp};
+  const int bare = encodeMove(Move(Move::Combination::kBomb, 3));
+  for (bool training : {false, true})
+    for (unsigned seed = 0; seed < 8; ++seed) {
+      OppEval ev;
+      ev.e.behavior.fill(-100.0f);
+      ev.e.behavior[bare] = std::log(0.4f);
+      for (int k = 1; k <= 3; ++k) ev.e.behavior[bare + k] = std::log(0.2f);
+      for (int k = 0; k <= 3; ++k) {
+        assert(Move(bare + k).combination == Move::Combination::kBomb);
+        assert(MOVE_TO_CARDS[bare + k][0] == 4);
+        assert(MOVE_TO_CARDS[bare + k][13] == (k ? 5 : 4));
+      }
+      Search s(root, {}, {1.5f, 200, seed, training});
+      s.run(ev);
+      assert(std::abs(s.root_value() - 0.4f) < 1e-4);
+    }
+}
+
+// We hold a 3 under our own ace; the opponent has one card. A 2 beats us at once, a pass lets
+// us go out. The net's value for the 2 is wrong on purpose and must never be used.
+void test_opp_winning_reply_is_a_loss_before_any_visit() {
+  SearchState root{counts({{0, 1}}), 1,
+                   counts({{1, 3}, {2, 3}, {3, 3}, {4, 3}, {5, 3}, {6, 3}, {7, 3},
+                           {8, 3}, {9, 3}, {10, 2}, {11, 1}}),
+                   kSINGLE_START + 11, kOpp};
+  OppEval ev;
+  ev.e.behavior.fill(-100.0f);
+  ev.e.behavior[kPASS] = std::log(0.75f);
+  ev.e.behavior[kSINGLE_START + 12] = std::log(0.25f);
+  ev.e.qa.fill(0.8f);
+  ev.e.qa[kPASS] = 1.0f;
+  for (int sims : {1, 2, 200}) {
+    Search s(root, {}, {1.5f, sims, 0, true});
+    s.run(ev);
+    assert(std::abs(s.root_value() - 0.75f) < 1e-4);
+  }
+}
+
+// Several long straights share one output. Together they get that output's probability once,
+// however many of them the unseen cards allow.
+void test_shared_slot_counts_once() {
+  SearchState root{counts({{8, 4}, {9, 4}, {10, 4}, {11, 3}, {12, 1}}), 16, {}, kPASS, kOpp};
+  OppEval ev;
+  ev.e.behavior.fill(-100.0f);
+  ev.e.behavior[kSINGLE_START] = ev.e.behavior[kTS5Slot] = 0.0f;
+  Search s(root, {}, {1.5f, 1, 0, true});
+  s.run(ev);
+  float single = 0, straights = 0;
+  for (const auto &e : s.root_node()->edges) {
+    if (az_opp_head_index(e.move_id) == kTS5Slot) straights += e.prior;
+    if (MOVE_TO_CARDS[e.move_id][13] == 1) single += e.prior;
+  }
+  assert(std::abs(single - 0.5f) < 1e-4 && std::abs(straights - 0.5f) < 1e-4);
+}
+
+// An unbeatable move is known to be one before the search has visited it.
+void test_forces_pass() {
+  SearchState st{counts({{0, 2}, {12, 1}}), 3, {}, kPASS, kUs};
+  for (int r = 0; r < 12; ++r) st.discard[r] = r < 11 ? 3 : 2;  // no opponent bomb left
+  st.discard[0] = 1;
+  assert(forces_pass(st, kSINGLE_START + 12));
+  assert(!forces_pass(st, kSINGLE_START));
+  SearchState reply = st;
+  reply.last_move = kSINGLE_START;
+  assert(!forces_pass(reply, kPASS));
+}
+
+// Made-up but fixed answers that differ for every line, with uneven reply odds.
+struct HashEval : Evaluator {
+  int calls = 0;
+  static float unit(std::size_t h) {
+    h ^= h >> 31; h *= 0x9E3779B97F4A7C15ull; h ^= h >> 29;
+    return (float)(h % 100003) / 100003.0f;
+  }
+  static std::size_t line(const EvalFeatures &f) {
+    std::size_t h = (std::size_t)f.opp_size * 31 + (std::size_t)f.our_size;
+    for (int t : f.path_tokens) h = h * 1000003u + (std::size_t)t + 7;
+    return h;
+  }
+  NetEval eval(const EvalFeatures &f) override {
+    ++calls;
+    NetEval e;
+    const std::size_t h = line(f);
+    e.value = unit(h);
+    e.qa.fill(unit(h + 1));
+    for (int i = 0; i < AZ_OPP_HEAD_DIM; ++i) e.behavior[i] = 4.0f * unit(h + 100 + (std::size_t)i);
+    for (int i = 0; i < AZ_PLAYER_HEAD_DIM; ++i) e.policy[i] = 3.0f * unit(h + 1000 + (std::size_t)i);
+    return e;
+  }
+};
+
+EvalFeatures line_features(const SearchState &s, std::vector<int> path) {
+  EvalFeatures f{};
+  f.opp_size = s.opp_size;
+  f.our_size = hand_size(s.our_hand);
+  f.owner_to_move = s.side == kUs;
+  f.path_tokens = std::move(path);
+  return f;
+}
+
+// P(reply) and each reply, written separately from the search.
+std::vector<std::pair<int, double>> reply_odds(const SearchState &s, const NetEval &e) {
+  auto poss = compute_possible_moves(s.our_hand, s.discard, s.opp_size, Move(s.last_move), false);
+  std::array<int, AZ_OPP_HEAD_DIM> sharing{};
+  for (int m : poss) ++sharing[az_opp_head_index(m)];
+  double sum = 0.0;
+  std::vector<std::pair<int, double>> out;
+  for (int m : poss) {
+    const int k = az_opp_head_index(m);
+    out.push_back({m, std::exp((double)e.behavior[k]) / sharing[k]});
+    sum += out.back().second;
+  }
+  for (auto &o : out) o.second /= sum;
+  return out;
+}
+
+double leaf_value(const SearchState &s, const std::vector<int> &path, HashEval &ev) {
+  if (hand_size(s.our_hand) == 0) return 1.0;
+  if (s.opp_size == 0) return 0.0;
+  int fm;
+  if (s.side == kUs && az_is_forced_win(s, fm)) return 1.0;  // proven: no net needed
+  const NetEval e = ev.eval(line_features(s, path));
+  if (s.side == kUs) return e.value;
+  double v = 0.0;
+  for (auto [m, p] : reply_odds(s, e))
+    v += p * (MOVE_TO_CARDS[m][13] == s.opp_size ? 0.0 : (double)e.qa[0]);
+  return v;
+}
+
+double two_ply_value(const SearchState &root, int move, HashEval &ev) {
+  const SearchState raw = az_transition(root, move);
+  SearchState s = raw;
+  normalize_forced_pass(s);
+  std::vector<int> path{move};
+  if (s.side != raw.side) path.push_back(kPASS);
+  if (s.side == kUs || hand_size(s.our_hand) == 0) return leaf_value(s, path, ev);
+  double v = 0.0;
+  for (auto [m, p] : reply_odds(s, ev.eval(line_features(s, path)))) {
+    const SearchState raw2 = az_transition(s, m);
+    SearchState s2 = raw2;
+    normalize_forced_pass(s2);
+    std::vector<int> path2 = path;
+    path2.push_back(m);
+    if (s2.side != raw2.side) path2.push_back(kPASS);
+    v += p * leaf_value(s2, path2, ev);
+  }
+  return v;
+}
+
+// Random positions: leads and answers to a single.
+SearchState random_position(std::mt19937 &rng) {
+  std::vector<int> deck;
+  for (int r = 0; r < 13; ++r)
+    for (int c = 0; c < max_cards_in_deck_for_rank(r); ++c) deck.push_back(r);
+  std::shuffle(deck.begin(), deck.end(), rng);
+  SearchState s{};
+  const int ours = 3 + (int)(rng() % 10), gone = (int)(rng() % 24);
+  for (int i = 0; i < ours; ++i) ++s.our_hand[deck[i]];
+  for (int i = 0; i < gone; ++i) ++s.discard[deck[ours + i]];
+  s.opp_size = 2 + (int)(rng() % 9);
+  s.side = kUs;
+  s.last_move = kPASS;
+  if (rng() % 2) {
+    int r = (int)(rng() % 8);
+    for (int i = 0; i < 13 && s.discard[r] == 0; ++i) r = (r + 1) % 13;
+    if (s.discard[r] > 0) s.last_move = kSINGLE_START + r;
+  }
+  return s;
+}
+
+// ucb_c: the second phase may finish paused moves; the move played is still finished.
+void test_ucb_phase2() {
+  std::mt19937 rng(17);
+  long done_plain = 0, done_ucb = 0;
+  int checked = 0;
+  for (int i = 0; i < 80; ++i) {
+    const SearchState root = random_position(rng);
+    if (compute_legal_moves(root.our_hand, Move(root.last_move)).size() < 2 ||
+        az_definitive_move(root, true)) continue;
+    for (float c : {0.0f, 0.1f}) {
+      HashEval ev;
+      SearchConfig cfg{1.5f, 300, 0, false};
+      cfg.depth2 = cfg.blocks = cfg.broad = true;
+      cfg.ucb_c = c;
+      Search s(root, {}, cfg);
+      s.run(ev);
+      if (s.root_node()->forced_win_move != -1) break;
+      int finished = 0;
+      const Edge *played = nullptr;
+      for (const Edge &e : s.root_node()->edges) {
+        if (s.is_finished(e)) ++finished;
+        if (e.move_id == s.best_move()) played = &e;
+      }
+      assert(played && s.is_finished(*played));
+      (c > 0.0f ? done_ucb : done_plain) += finished;
+      if (c > 0.0f) ++checked;
+    }
+  }
+  assert(checked > 30 && done_ucb > done_plain);
+}
+
+// root_visits(tau): a sharper tau keeps the order and gives the top move more.
+void test_root_visits_tau() {
+  std::mt19937 rng(13);
+  int checked = 0;
+  for (int i = 0; i < 60; ++i) {
+    const SearchState root = random_position(rng);
+    if (compute_legal_moves(root.our_hand, Move(root.last_move)).size() < 2 ||
+        az_definitive_move(root, true)) continue;
+    HashEval ev;
+    SearchConfig cfg{1.5f, 200, 0, false};
+    cfg.depth2 = cfg.blocks = cfg.broad = true;
+    Search s(root, {}, cfg);
+    s.run(ev);
+    const auto wide = s.root_visits(), same = s.root_visits(cfg.tau), sharp = s.root_visits(0.015f);
+    assert(wide == same);
+    if (wide.size() < 2) continue;
+    auto top_share = [](const std::vector<std::pair<int, long>> &v) {
+      long sum = 0, top = 0;
+      for (auto &[m, c] : v) { sum += c; top = std::max(top, c); }
+      return (double)top / (double)sum;
+    };
+    assert(top_share(sharp) >= top_share(wide) - 1e-9);
+    ++checked;
+  }
+  assert(checked > 20);
+}
+
+// tie_margin: among finished root moves within the margin of the best, the likeliest.
+void test_tie_margin() {
+  std::mt19937 rng(11);
+  int checked = 0, changed = 0;
+  for (int i = 0; i < 100; ++i) {
+    const SearchState root = random_position(rng);
+    if (compute_legal_moves(root.our_hand, Move(root.last_move)).size() < 2 ||
+        az_definitive_move(root, true)) continue;
+    for (float margin : {0.0f, 0.05f}) {
+      HashEval ev;
+      SearchConfig cfg{1.5f, 200, 0, false};
+      cfg.depth2 = cfg.blocks = cfg.broad = true;
+      cfg.tie_margin = margin;
+      Search s(root, {}, cfg);
+      s.run(ev);
+      if (s.root_node()->forced_win_move != -1) break;
+      float best = -1.0f;
+      for (const Edge &e : s.root_node()->edges)
+        if (s.is_finished(e)) best = std::max(best, e.child->value);
+      const Edge *want = nullptr;
+      for (const Edge &e : s.root_node()->edges)
+        if (s.is_finished(e) && e.child->value >= best - margin &&
+            (!want || (margin > 0.0f ? e.prior > want->prior
+                                     : e.child->value > want->child->value ||
+                                       (e.child->value == want->child->value && e.prior > want->prior))))
+          want = &e;
+      if (!want) break;
+      assert(s.best_move() == want->move_id);
+      ++checked;
+      if (margin > 0.0f && want->child->value < best) ++changed;
+    }
+  }
+  assert(checked > 50 && changed > 0);
+}
+
+// The first phase must find the move that checking every reply finds, for less work.
+void test_depth2_matches_brute_force(bool blocks) {
+  std::mt19937 rng(5);
+  int tested = 0;
+  long pruned = 0, full = 0, skipped = 0;
+  while (tested < 300) {
+    const SearchState root = random_position(rng);
+    const auto legal = compute_legal_moves(root.our_hand, Move(root.last_move));
+    if (legal.size() < 2 || az_definitive_move(root, true)) continue;
+    ++tested;
+    HashEval slow, fast;
+    double best = -1.0;
+    int best_move = -1;
+    std::map<int, double> value_of;
+    for (int m : legal) {
+      const double v = value_of[m] = two_ply_value(root, m, slow);
+      if (v > best) { best = v; best_move = m; }
+    }
+    SearchConfig cfg{1.5f, 1, 0, rng() % 2 == 0};  // budget 1: the first phase only
+    cfg.depth2 = true;
+    cfg.skip_replies = 0.0f;
+    cfg.blocks = blocks;
+    Search s(root, {}, cfg);
+    s.run(fast);
+    assert(std::abs(s.root_value() - best) < 1e-4);
+    assert(std::abs(value_of.at(s.best_move()) - best) < 1e-4);  // ties: proven wins
+    best_move = s.best_move();
+    // Skipping 5% of the replies saves looks and moves no value by more than 5%.
+    HashEval lazy;
+    cfg.skip_replies = 0.05f;
+    Search t(root, {}, cfg);
+    t.run(lazy);
+    assert(std::abs(t.root_value() - best) <= 0.05 + 1e-4);
+    skipped += lazy.calls;
+    pruned += fast.calls;
+    full += slow.calls;
+    // The leader has the largest share, and every move keeps one.
+    const auto shares = s.root_visits();
+    long top = 0, mine = 0;
+    for (auto [m, n] : shares) { top = std::max(top, n); if (m == best_move) mine = n; }
+    assert(mine == top);
+  }
+  assert(pruned < full && skipped < pruned);
+}
+
+// The second phase fills the budget exactly, and the tree survives a real move.
+void test_depth2_budget_and_reuse(bool blocks, bool broad = false) {
+  std::mt19937 rng(9);
+  int reused = 0, refreshed = 0;
+  for (int i = 0; i < 100; ++i) {
+    const SearchState root = random_position(rng);
+    if (compute_legal_moves(root.our_hand, Move(root.last_move)).size() < 2 ||
+        az_definitive_move(root, true)) continue;
+    HashEval ev;
+    SearchConfig cfg{1.5f, 400, 0, true};
+    cfg.depth2 = true;
+    cfg.blocks = blocks;
+    cfg.broad = broad;
+    Search s(root, {}, cfg);
+    s.run(ev);
+    assert(s.looks() >= ev.calls);
+    if (s.phase1_looks() >= 0 && s.phase1_looks() < 400)
+      assert(ev.calls <= 400 + (broad ? 60 : 0));  // the last group may run over
+    const int mv = s.best_move();
+    const Node *child = nullptr;
+    for (const Edge &e : s.root_node()->edges) if (e.move_id == mv) child = e.child;
+    if (!child || child->terminal || child->st.side == kUs) continue;
+    for (const Edge &e : child->edges) {
+      if (!e.child || e.child->terminal || e.child->st.side != kUs || e.child->edges.size() < 2) continue;
+      const SearchState next = e.child->st;
+      const std::size_t nodes = s.num_nodes();
+      std::vector<int> hist{mv, e.move_id};
+      if (e.fused_pass) hist.push_back(kPASS);
+      s.advance_root(next, hist);
+      assert(s.num_nodes() < nodes);
+      if (broad && !s.root_node()->edges.empty()) {  // looking again keeps what hangs below
+        auto below = [&] {
+          std::vector<std::pair<int, int>> v;
+          for (const Edge &c : s.root_node()->edges)
+            if (c.child) for (const Edge &x : c.child->edges) if (x.child) v.push_back({c.move_id, x.move_id});
+          std::sort(v.begin(), v.end());
+          return v;
+        };
+        const auto had = below();
+        bool missing = false;
+        for (const Edge &c : s.root_node()->edges) missing |= c.child && c.child->no_replies;
+        const auto asked = s.select_looks();
+        HashEval again;
+        std::vector<NetEval> answers;
+        for (const EvalFeatures &f : asked) answers.push_back(again.eval(f));
+        if (!asked.empty()) s.apply_looks(answers);
+        const auto has = below();
+        if (missing) assert(std::includes(has.begin(), has.end(), had.begin(), had.end()));
+        refreshed += missing && !had.empty();
+      }
+      HashEval ev2;
+      s.run(ev2);
+      const Node *r = s.root_node();
+      for (const Edge &c : r->edges)
+        if (c.child && c.child->expanded && c.child->st.side == kOpp && !c.child->terminal) {
+          double p = 0.0;
+          for (const Edge &x : c.child->edges) p += x.prior;
+          assert(std::abs(p - 1.0) < 1e-3);  // nothing lost by unmerging
+          assert(!c.child->no_replies);
+          assert(c.child->edges.size() ==
+                 compute_possible_moves(c.child->st.our_hand, c.child->st.discard, c.child->st.opp_size,
+                                        Move(c.child->st.last_move), false).size());
+        }
+      ++reused;
+      break;
+    }
+  }
+  assert(reused > 20 && (refreshed > 5) == broad);
+}
+
+// What is asked for together hangs from one position: the lines agree except for each
+// one's own last move and the pass it may force. Only the heads of the side to move may
+// be read. With `broad`, all our likely moves below the root are asked for at once.
+void test_group_requests(bool broad) {
+  std::mt19937 rng(21);
+  int groups = 0, passes = 0, opened = 0;
+  for (int i = 0; i < 200; ++i) {
+    const SearchState root = random_position(rng);
+    if (compute_legal_moves(root.our_hand, Move(root.last_move)).size() < 2 ||
+        az_definitive_move(root, true)) continue;
+    HashEval ev;
+    SearchConfig cfg{1.5f, broad ? 300 : 1, 0, false};
+    cfg.depth2 = cfg.blocks = true;
+    cfg.broad = broad;
+    cfg.skip_moves = 0.0f;
+    Search s(root, {}, cfg);
+    for (int n = 0; s.wants_more(n);) {
+      const auto asked = s.select_looks();
+      n += std::max(1, (int)asked.size());
+      assert(s.looks() == n);
+      if (asked.empty()) continue;
+      auto shared = [](const EvalFeatures &f) {
+        return std::vector<int>(f.path_tokens.begin(), f.path_tokens.end() - f.own_tokens);
+      };
+      std::vector<NetEval> answers;
+      for (const EvalFeatures &f : asked) {
+        assert(asked.size() == 1 || f.own_tokens > 0);
+        assert(shared(f) == shared(asked[0]));
+        if (f.own_tokens == 2) { assert(f.path_tokens.back() == kPASS); ++passes; }
+        answers.push_back(ev.eval(f));
+        if (!f.own_tokens) continue;
+        if (f.owner_to_move) { answers.back().qa.fill(NAN); answers.back().behavior.fill(NAN); }
+        else { answers.back().value = NAN; answers.back().policy.fill(NAN); }
+      }
+      groups += asked.size() > 1;
+      s.apply_looks(answers);
+      assert(s.root_value() >= 0.0f && s.root_value() <= 1.0f);
+    }
+    // Every node is worth what its children say, and opened ones have all of them.
+    std::function<void(const Node *)> check = [&](const Node *n) {
+      if (!n->expanded || n->terminal) return;
+      double avg = 0.0, best = -1.0;
+      for (const Edge &e : n->edges) {
+        const bool seen = e.child && e.child->expanded;
+        if (n->opened) assert(seen);
+        avg += e.prior * (seen ? e.child->value : e.move_value);
+        if (seen) best = std::max(best, (double)e.child->value);
+        if (e.child) check(e.child);
+      }
+      opened += n->opened;
+      if (n == s.root_node()) return;
+      const double want = n->st.side == kOpp ? avg : best >= 0.0 ? best : n->nn_value;
+      assert(std::abs(n->value - want) < 1e-4);
+    };
+    check(s.root_node());
+  }
+  assert(groups > 100 && passes > 0 && (opened > 1000) == broad);
+}
+
+// line_cut: once the search settles, every line of enough probability below the moves
+// still in the running has been looked at, with all our likely moves, and values add up.
+void test_line_cut() {
+  std::mt19937 rng(31);
+  int settled = 0, lines = 0, deep = 0;
+  for (int i = 0; i < 200; ++i) {
+    const SearchState root = random_position(rng);
+    if (compute_legal_moves(root.our_hand, Move(root.last_move)).size() < 2 ||
+        az_definitive_move(root, true)) continue;
+    HashEval ev;
+    SearchConfig cfg{1.5f, 20000, 0, false};
+    cfg.depth2 = cfg.blocks = true;
+    cfg.line_cut = 0.05f;
+    cfg.skip_replies = 0.0f;
+    cfg.move_cut = 0.1f;
+    Search s(root, {}, cfg);
+    s.run(ev);
+    if (s.looks() >= cfg.sims) continue;
+    ++settled;
+    const Node *r = s.root_node();
+    std::vector<const Node *> close;
+    for (const Edge &e : r->edges) {
+      if (!e.child || !e.child->expanded || e.child->value < r->value - cfg.contender_gap) continue;
+      bool paused = false;  // by the first phase: not followed
+      if (!e.child->terminal && e.child->st.side == kOpp)
+        for (const Edge &x : e.child->edges)
+          paused |= !(x.child && x.child->expanded) && MOVE_TO_CARDS[x.move_id][13] != e.child->st.opp_size;
+      if (!paused) close.push_back(e.child);
+    }
+    std::function<void(const Node *, double, int, bool)> check = [&](const Node *n, double w, int d, bool full) {
+      if (n->terminal) return;
+      assert(n->expanded);
+      double avg = 0.0, best = -1.0;
+      float top = 0.0f;
+      for (const Edge &e : n->edges) top = std::max(top, e.prior);
+      for (const Edge &e : n->edges) {
+        const bool seen = e.child && e.child->expanded, us = n->st.side == kUs;
+        const double next = us ? w : w * e.prior;
+        const bool must = full && (us ? e.prior >= std::min(cfg.move_cut, top) : next >= cfg.line_cut) &&
+                          (us || MOVE_TO_CARDS[e.move_id][13] != n->st.opp_size);
+        if (must) { assert(seen); ++lines; deep += d >= 4; }
+        avg += e.prior * (seen ? e.child->value : e.move_value);
+        if (seen) best = std::max(best, (double)e.child->value);
+        if (seen) check(e.child, next, d + 1, must);
+      }
+      const double want = n->st.side == kOpp ? avg : best >= 0.0 ? best : n->nn_value;
+      assert(std::abs(n->value - want) < 1e-4);
+    };
+    for (const Node *c : close) check(c, 1.0, 1, close.size() > 1);
+  }
+  assert(settled > 50 && lines > 1000 && deep > 100);
+}
+
 }  // namespace
 
 void run_az_search_tests() {
+  test_tie_margin();
+  test_root_visits_tau();
+  test_ucb_phase2();
+  for (bool blocks : {false, true}) {
+    test_depth2_matches_brute_force(blocks);
+    test_depth2_budget_and_reuse(blocks);
+  }
+  test_depth2_budget_and_reuse(true, true);
+  test_group_requests(false);
+  test_group_requests(true);
+  test_line_cut();
   test_head_dims();
   test_opp_index_mapping();
   test_player_factored_head();
@@ -671,6 +1260,7 @@ void run_az_search_tests() {
   test_tree_node_bound();
   test_tablebase_oracle();
   test_forced_win_extension();
+    test_proven_wins_hold();
   test_forced_move_expansion();
   test_player_composed_prior();
   test_hierarchical_groups_partition();
@@ -681,5 +1271,10 @@ void run_az_search_tests() {
   test_advance_root_reuse();
   test_advance_root_gc();
   test_series_values();
+  test_single_game_is_49_49();
   test_opp1_series_pin();
+  test_terminal_bomb_is_its_own_edge();
+  test_opp_winning_reply_is_a_loss_before_any_visit();
+  test_shared_slot_counts_once();
+  test_forces_pass();
 }

@@ -486,6 +486,8 @@ AZ_SELFPLAY_OBJS := $(CORE_OBJS) \
                     $(TYPED_SEARCH_OBJS) \
                     $(AZ_SEARCH_OBJS) \
                     $(AZ_II_OBJS) \
+                    $(AZ_PIMC_OBJS) \
+                    $(AZ_PI_OBJS) \
                     $(BUILD_DIR)/src/datagen/az_selfplay.o
 
 $(BIN_DIR)/az_selfplay: $(AZ_SELFPLAY_OBJS)
@@ -761,3 +763,37 @@ research: $(RESEARCH_BINS)
 
 clean:
 	rm -rf $(BUILD_DIR) $(BIN_DIR)
+
+# ============================================================================
+# bin/az_d2_parity — depth-2 search dump under a fixed fake net (torch-free),
+# compared with web/mcts.js by web/test_d2_parity.mjs
+# ============================================================================
+
+$(BUILD_DIR)/research/az_d2_parity.o: research/az_d2_parity.cpp | dirs
+	@mkdir -p $(BUILD_DIR)/research
+	$(CXX) $(CXXFLAGS) $(DEPFLAGS) $(INCLUDES) -c $< -o $@
+
+$(BIN_DIR)/az_d2_parity: $(CORE_OBJS) $(BUILD_DIR)/src/players/typed_search/move_grouping.o $(BUILD_DIR)/src/players/az_search/az_search.o $(BUILD_DIR)/research/az_d2_parity.o
+	$(CXX) $(CXXFLAGS) -o $@ $^ $(LDFLAGS)
+
+az_d2_parity: dirs $(BIN_DIR)/az_d2_parity
+
+# bin/fanout_size — net calls a complete endgame fan-out needs, by cards left (torch-free)
+$(BUILD_DIR)/research/fanout_size.o: research/fanout_size.cpp | dirs
+	@mkdir -p $(BUILD_DIR)/research
+	$(CXX) $(CXXFLAGS) $(DEPFLAGS) $(INCLUDES) -c $< -o $@
+
+$(BIN_DIR)/fanout_size: $(CORE_OBJS) $(BUILD_DIR)/src/players/typed_search/move_grouping.o $(BUILD_DIR)/src/players/az_search/az_search.o $(BUILD_DIR)/research/fanout_size.o
+	$(CXX) $(CXXFLAGS) -o $@ $^ $(LDFLAGS)
+
+fanout_size: dirs $(BIN_DIR)/fanout_size
+
+# bin/endgame_check — EndgameTree vs a plain recursion under a fake net (torch-free)
+$(BUILD_DIR)/research/endgame_check.o: research/endgame_check.cpp | dirs
+	@mkdir -p $(BUILD_DIR)/research
+	$(CXX) $(CXXFLAGS) $(DEPFLAGS) $(INCLUDES) -c $< -o $@
+
+$(BIN_DIR)/endgame_check: $(CORE_OBJS) $(BUILD_DIR)/src/players/typed_search/move_grouping.o $(BUILD_DIR)/src/players/az_search/az_search.o $(BUILD_DIR)/research/endgame_check.o
+	$(CXX) $(CXXFLAGS) -o $@ $^ $(LDFLAGS)
+
+endgame_check: dirs $(BIN_DIR)/endgame_check

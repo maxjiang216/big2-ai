@@ -1,0 +1,8 @@
+eval_az_match (batched): A=az:models/climb_seq_champ_block.pt  vs  B=az:models/climb_seq_champ_block.pt  (1500 deals x2, sims=200, slots=2048, cuda)
+looks A: 202.0 per decision (first phase 50.0), over budget 2.7%, most 753
+looks B: 201.2 per decision (first phase 46.7), over budget 1.9%, most 498
+A wins 1493 / 3000 = 0.498  (Wilson 95% CI [0.480, 0.516])  [1m 29s]
+  overall: not significant at 95% (CI straddles 50%).
+sweeps: A=31  B=38  split=1431  (matches=1500)
+  A sweep share 31/69 = 0.449  (Wilson 95% CI [0.338, 0.566])
+  sweep ratio not significant at 95%.

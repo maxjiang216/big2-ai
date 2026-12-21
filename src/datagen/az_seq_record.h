@@ -53,9 +53,10 @@ using namespace az_search;
 enum PosType {
   POS_REAL,        // >=2 genuine choices: player policy + value + opp recorded
   POS_OPP1,        // opp-1 series oracle: move pinned but VALUE used -> value + opp
-  POS_FORCED_WIN,  // proven win: player value (V of resulting state) -> opp only
-  POS_INSTA_WIN,   // hand-emptying move: terminal before NN -> nothing
-  POS_FORCED_PASS, // must pass: node fused in search -> nothing
+  POS_FORCED_WIN,  // proven win at the root, but the NN is asked in-tree -> policy
+                   // (every winning move alike) + value + opp
+  POS_INSTA_WIN,   // hand-emptying move: terminal for the mover -> opp only
+  POS_FORCED_PASS, // must pass: fused for the mover -> opp only
 };
 
 // Classify the mover's position; for non-real positions also yield the forced
@@ -93,6 +94,28 @@ static PosType classify_position(const Game &game, const std::vector<int> &legal
   // with 1 card, the hand-emptying single (insta-win) — both caught above; any
   // genuine ">=1 move" position with real cards has >=2 single plays.
   return POS_REAL;
+}
+
+// Move target for a proven win: every first move that keeps the win provable, alike.
+// The search proves wins only at its root; deeper down it follows the net's choice.
+static std::vector<std::pair<int, long>> winning_moves(const Game &game) {
+  const int mover = game.current_player();
+  const auto hand = game.player_hand(mover), discard = game.discard_pile();
+  const int opp_size = game.get_player_hand_size(1 - mover);
+  const int our_size = game.get_player_hand_size(mover);
+  std::vector<std::pair<int, long>> out;
+  for (int m : compute_legal_moves(hand, Move(kPASS))) {
+    if (m == kPASS) continue;
+    const auto &cost = MOVE_TO_CARDS[m];
+    if (cost[13] < our_size) {
+      if (opponent_can_respond(m, hand, discard, opp_size)) continue;
+      auto h = hand, d = discard;
+      for (int r = 0; r < 13; ++r) { h[r] -= cost[r]; d[r] += cost[r]; }
+      if (!find_forced_win(h, d, opp_size)) continue;
+    }
+    out.emplace_back(m, 1);
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------------------
@@ -188,6 +211,20 @@ static void record_opp_sample(const Game &game, int mover, int chosen_move,
   osamples.push_back(std::move(os));
 }
 
+// Opponent sample for a move the mover had no real choice about: a forced pass, or
+// a play that empties the hand. The mover needs no net there, but the OBSERVER's
+// search does: it cannot see the hand, so it must predict these like any other
+// reply. Leaving them out taught the net that a reply is made by someone able to
+// play (pass predicted 15% against 35% real). Skipped only when public
+// information already leaves a single possible move.
+static void record_hidden_forced(const Game &game, int mover, int chosen_move,
+                                 int game_id, int &turn_idx, int hist_idx,
+                                 std::vector<OppSample> &osamples) {
+  record_opp_sample(game, mover, chosen_move, game_id, turn_idx, hist_idx, osamples);
+  if (osamples.back().legal.size() < 2) osamples.pop_back();
+  else ++turn_idx;
+}
+
 // Real-decision recording: player policy+value sample (with visits) + opp sample.
 static void record_decision(Game &game, int mover, int chosen_move,
                             const std::vector<std::pair<int, long>> &visits,
@@ -213,7 +250,9 @@ static int sample_from_visits(const std::vector<std::pair<int, long>> &visits,
 // is V(resulting series state) from the WINNER's POV (series_value_after_win);
 // without one it is the legacy 1/0 game win/loss. pts is seat-indexed start
 // points. Returns the loser's remaining card count (for the games row).
-static int backfill_values(const Game &game, const int pts[2],
+// Only rows of `game_id` are touched: a worker interleaves many games in one
+// vector, so [from, end) also holds rows of games that are still being played.
+static int backfill_values(const Game &game, int game_id, const int pts[2],
                            const SeriesTable *series, std::size_t p_from,
                            std::size_t o_from, std::vector<PlayerSample> &ps,
                            std::vector<OppSample> &os) {
@@ -224,10 +263,12 @@ static int backfill_values(const Game &game, const int pts[2],
       series ? series_value_after_win(*series, pts[winner], pts[loser], loser_cards)
              : 1.0f;
   for (std::size_t i = p_from; i < ps.size(); ++i) {
+    if (ps[i].game_id != game_id) continue;
     ps[i].value = (ps[i].mover == winner) ? tw : 1.0f - tw;
     ps[i].margin = (ps[i].mover == winner) ? loser_cards : -loser_cards;
   }
   for (std::size_t i = o_from; i < os.size(); ++i) {
+    if (os[i].game_id != game_id) continue;
     os[i].value = (os[i].observer == winner) ? tw : 1.0f - tw;
     os[i].margin = (os[i].observer == winner) ? loser_cards : -loser_cards;
   }
@@ -236,8 +277,8 @@ static int backfill_values(const Game &game, const int pts[2],
 
 // Advance through forced positions to the next real decision, recording exactly
 // the heads the search would query at each forced position (classify_position):
-// value-only player + opp at tablebase, opp only at forced-win, nothing at
-// insta-win / forced-pass. Returns the legal moves at the real
+// value-only player + opp at tablebase, player + opp at forced-win, and opp only at
+// insta-win / forced-pass when the observer could not tell. Returns the legal moves at the real
 // decision, or {} if the game ended first.
 static std::vector<int> advance_to_decision(Game &game, int game_id, int &turn,
                                             std::vector<int> &history,
@@ -255,10 +296,12 @@ static std::vector<int> advance_to_decision(Game &game, int game_id, int &turn,
       record_opp_sample(game, mover, fm, game_id, turn, hidx, os);
       ++turn;
     } else if (t == POS_FORCED_WIN) {
+      record_player_sample(game, mover, winning_moves(game), game_id, turn, hidx, ps);
       record_opp_sample(game, mover, fm, game_id, turn, hidx, os);  // observer learns the loss
       ++turn;
+    } else {  // POS_INSTA_WIN / POS_FORCED_PASS
+      record_hidden_forced(game, mover, fm, game_id, turn, hidx, os);
     }
-    // POS_INSTA_WIN / POS_FORCED_PASS: the search never queries an NN head here.
     game.apply_move(fm);
     history.push_back(fm);
   }
@@ -387,6 +430,51 @@ static void write_opp_parquet(const std::string &path, const std::vector<OppSamp
   legal.Finish(&la);
   push(arrow::field("legal", arrow::list(arrow::int32())), la);     // opp head-slot indices
   push(arrow::field("target_idx", arrow::int32()), finish_i32(target_idx));
+  write_table(path, std::move(f), std::move(a));
+}
+
+// One legal root move of one searched decision: everything the search knew about
+// it when the move was chosen. Read by nn/selfplay_report.py; never trained on.
+struct EdgeStat {
+  int game_id, hist_idx, seat, our_size, opp_size;
+  bool lead;                  // nothing on the table
+  float root_nn, root_value;  // mover's win estimate: net alone / after search
+  int move_id;
+  float prior;
+  int visits;                 // includes looks inherited from the previous turn
+  float value;                // backed-up estimate; NaN if never looked at
+  bool no_reply;              // opponent provably could not answer
+  bool played;
+};
+
+static void write_stats_parquet(const std::string &path, const std::vector<EdgeStat> &v) {
+  std::vector<std::shared_ptr<arrow::Field>> f;
+  std::vector<std::shared_ptr<arrow::Array>> a;
+  auto ints = [&](const char *name, auto get) {
+    arrow::Int32Builder b;
+    for (const auto &r : v) b.Append((int)get(r));
+    f.push_back(arrow::field(name, arrow::int32())); a.push_back(finish_i32(b));
+  };
+  auto floats = [&](const char *name, auto get) {
+    arrow::FloatBuilder b;
+    for (const auto &r : v) b.Append(get(r));
+    f.push_back(arrow::field(name, arrow::float32())); a.push_back(finish_f32(b));
+  };
+  using E = EdgeStat;
+  ints("game_id", [](const E &r) { return r.game_id; });
+  ints("hist_idx", [](const E &r) { return r.hist_idx; });
+  ints("seat", [](const E &r) { return r.seat; });
+  ints("our_size", [](const E &r) { return r.our_size; });
+  ints("opp_size", [](const E &r) { return r.opp_size; });
+  ints("lead", [](const E &r) { return r.lead; });
+  floats("root_nn", [](const E &r) { return r.root_nn; });
+  floats("root_value", [](const E &r) { return r.root_value; });
+  ints("move_id", [](const E &r) { return r.move_id; });
+  floats("prior", [](const E &r) { return r.prior; });
+  ints("visits", [](const E &r) { return r.visits; });
+  floats("value", [](const E &r) { return r.value; });
+  ints("no_reply", [](const E &r) { return r.no_reply; });
+  ints("played", [](const E &r) { return r.played; });
   write_table(path, std::move(f), std::move(a));
 }
 
