@@ -65,6 +65,8 @@ def main():
     ap.add_argument("--epochs", type=int, default=3)
     ap.add_argument("--lr", type=float, default=1e-4)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--lam-margin", type=float, default=1.0)
+    ap.add_argument("--lam-ohand", type=float, default=1.0)
     cfg = ap.parse_args()
     dev = torch.device("cuda")
     torch.manual_seed(cfg.seed)
@@ -117,7 +119,7 @@ def main():
     for ep in range(1, cfg.epochs + 1):
         model.train()
         for b in tl:
-            loss, _, _ = _step(model, C, b)
+            loss, _, _ = _step(model, C, b, lam_margin=cfg.lam_margin, lam_ohand=cfg.lam_ohand)
             ls, _ = struct_loss(b)
             # control: the head still trains (on a detached trunk) so its probe loss is comparable
             if cfg.lam_struct > 0:
