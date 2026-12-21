@@ -310,8 +310,18 @@ public:
     int leader = -1, n_fin = 0, live = 0;
     float v_lead = -1.0f, v_second = -1.0f, max_bound = -1.0f;
     bool phase2 = false;
+    float u_lead = -1.0f, s_lead = -1.0f;
+    // The best other finished moves by value: move id (-1: none), value, both spreads.
+    int o_move[4] = {-1, -1, -1, -1};
+    float o_v[4] = {-1, -1, -1, -1}, o_u[4] = {-1, -1, -1, -1}, o_s[4] = {-1, -1, -1, -1};
   };
   RootSnap root_snap() const;
+  // Room to move: a position the net values at v may be off by sqrt(v(1-v)), a finished
+  // game by 0. An opponent node combines its replies by chance, one of ours is its best
+  // looked-at answer; the same at every depth. lin adds the errors up (all move together),
+  // sd assumes they are independent: sqrt(sum of (chance x error)^2).
+  struct Spread { float lin, sd; };
+  Spread uncertainty(const Node *n) const;
 
   // Introspection (tests).
   std::size_t num_nodes() const { return live_nodes_; }

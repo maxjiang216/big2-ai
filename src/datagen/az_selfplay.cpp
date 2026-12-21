@@ -423,11 +423,14 @@ static void run_search_selfplay(NNEvaluator &nn, int total_games, int slots_n,
         return;
       s.tr_looks = s.sims_done, s.tr_leader = r.leader, s.tr_phase = r.phase2;
       std::lock_guard<std::mutex> lk(g_trace_mu);
-      std::fprintf(g_trace, "%d,%d,%d,%d,%d,%d,%d,%d,%c,%d,%d,%.5f,%.5f,%.5f,%d,%d,%d\n", s.game_id,
+      std::fprintf(g_trace, "%d,%d,%d,%d,%d,%d,%d,%d,%c,%d,%d,%.5f,%.5f,%.5f,%d,%d,%d,%.4f,%.4f", s.game_id,
                    (int)s.history.size(), s.mover, az_search::hand_size(root->st.our_hand),
                    root->st.opp_size, (int)(root->st.last_move == kPASS), (int)root->edges.size(),
                    s.sims_done, kind, (int)r.phase2, r.leader, r.v_lead, r.v_second,
-                   r.max_bound, r.n_fin, r.live, chosen);
+                   r.max_bound, r.n_fin, r.live, chosen, r.u_lead, r.s_lead);
+      for (int i = 0; i < 4; ++i)
+        std::fprintf(g_trace, ",%d,%.5f,%.4f,%.4f", r.o_move[i], r.o_v[i], r.o_u[i], r.o_s[i]);
+      std::fputc('\n', g_trace);
     };
 
     auto complete_decision = [&](Slot &s) {
@@ -678,7 +681,8 @@ int main(int argc, char **argv) {
     g_trace = std::fopen(tf.c_str(), "w");
     if (!g_trace) { std::fprintf(stderr, "cannot write %s\n", tf.c_str()); return 1; }
     std::fprintf(g_trace, "game_id,hist_idx,seat,our_size,opp_size,lead,n_moves,looks,kind,"
-                          "phase2,leader,v_lead,v_second,max_bound,n_fin,live,chosen\n");
+                          "phase2,leader,v_lead,v_second,max_bound,n_fin,live,chosen,u_lead,s_lead,"
+                          "o1m,o1v,o1u,o1s,o2m,o2v,o2u,o2s,o3m,o3v,o3u,o3s,o4m,o4v,o4u,o4s\n");
   }
   g_skip = (float)std::atof(arg(argc, argv, "--skip-replies", "0.01"));
   // --blocks 1: ask for many replies to a move together; needs a net with forward_group.

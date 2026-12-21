@@ -1309,7 +1309,54 @@ Search::RootSnap Search::root_snap() const {
     r.max_bound = std::max(r.max_bound, b);
     if (b > r.v_lead) ++r.live;
   }
+  std::vector<const Edge *> others;
+  for (const auto &e : root_->edges) {
+    if (!finished(e)) continue;
+    if (e.move_id == r.leader) {
+      const Spread u = uncertainty(e.child);
+      r.u_lead = u.lin, r.s_lead = u.sd;
+    }
+    else others.push_back(&e);
+  }
+  std::sort(others.begin(), others.end(),
+            [](const Edge *a, const Edge *b) { return a->child->value > b->child->value; });
+  for (std::size_t i = 0; i < others.size() && i < 4; ++i) {
+    r.o_move[i] = others[i]->move_id;
+    r.o_v[i] = others[i]->child->value;
+    const Spread u = uncertainty(others[i]->child);
+    r.o_u[i] = u.lin, r.o_s[i] = u.sd;
+  }
   return r;
+}
+
+static float leaf_spread(float v) { return std::sqrt(std::max(0.0f, v * (1.0f - v))); }
+
+Search::Spread Search::uncertainty(const Node *n) const {
+  if (!n || !n->expanded) return {0.5f, 0.5f};  // not even looked at: the widest
+  if (n->terminal || n->forced_win_move != -1) return {0.0f, 0.0f};
+  if (n->st.side == kUs) {
+    const Node *best = nullptr;
+    for (const auto &e : n->edges)
+      if (e.child && e.child->expanded && (!best || e.child->value > best->value)) best = e.child;
+    if (best) return uncertainty(best);
+    const float s = leaf_spread(n->nn_value);
+    return {s, s};
+  }
+  double lin = 0.0, var = 0.0;
+  for (const auto &e : n->edges) {
+    float l, d;
+    if (e.child && e.child->expanded) {
+      const Spread c = uncertainty(e.child);
+      l = c.lin, d = c.sd;
+    } else if (MOVE_TO_CARDS[e.move_id][13] == n->st.opp_size) {
+      l = d = 0.0f;  // they go out: a known loss
+    } else {
+      l = d = leaf_spread(e.move_value);
+    }
+    lin += (double)e.prior * l;
+    var += (double)e.prior * e.prior * d * d;
+  }
+  return {(float)lin, (float)std::sqrt(var)};
 }
 
 std::vector<std::pair<int, long>> Search::root_visits(float tau) const {
