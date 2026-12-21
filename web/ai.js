@@ -35,6 +35,11 @@ const Big2 = (() => {
           `stopped by ${t.stop}`);
         return;
       }
+      if (msg.type === 'belief' && msg.reqId != null) {
+        const p = pending.get(msg.reqId);
+        if (p) { pending.delete(msg.reqId); p.resolve(msg.probs); }
+        return;
+      }
       if (msg.type === 'progress') {
         const p = pending.get(msg.reqId);
         if (p && p.onProgress) p.onProgress(msg.done / msg.total);
@@ -97,8 +102,24 @@ const Big2 = (() => {
     return promise;
   }
 
+  // The net's guess at the other player's hand for each position. Resolves to one entry
+  // per item: 48 numbers, P(other holds >= k of each rank), or null for older models.
+  //   items = [{ hand:[13], discard:[13], oppCount, ownerToMove, history:[ids] }]
+  function beliefs(items) {
+    const reqId = ++seq;
+    const promise = new Promise((resolve, reject) => {
+      pending.set(reqId, { resolve, reject });
+      worker.postMessage({ type: 'belief', reqId, items });
+    });
+    promise.cancel = () => {
+      if (pending.has(reqId)) worker.postMessage({ type: 'cancel', reqId });
+    };
+    return promise;
+  }
+
   return {
     init,
+    beliefs,
     isReady: () => ready,
     moveIdForCards,
     cardsForMove,

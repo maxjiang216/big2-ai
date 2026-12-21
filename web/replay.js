@@ -11,6 +11,8 @@ const NORMAL_SIMS = 500, NORMAL_MS = 2500;
 const DEEP_SIMS = 2500, DEEP_MS = 15000;
 const ROWS = 8;          // candidate moves shown before "show all"
 
+import { RANK_MAX, atLeast, mostLikelyHand } from './belief.js';
+
 const RANKS = ['3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K', 'A', '2'];
 // Engine rank value (3..15; 2 = the deuce played low in a straight) -> label.
 const rankName = (v) => (v === 2 ? '2' : RANKS[v - 3]);
@@ -53,6 +55,13 @@ export function forcedPass(ply) {
   const big2 = typeof window !== 'undefined' ? window.Big2 : null;
   if (!ply.lastMove || !big2 || !big2.isReady()) return false;
   return big2.legalMoveCount(requestForPly(ply, 0).hand, ply.lastMove) === 0;
+}
+
+/** 13 rank counts for a list of cards ({number: 1 = A, 2 = 2, 3..13}). */
+export function countsOf(cards) {
+  const c = new Array(13).fill(0);
+  for (const x of cards) c[x.number === 1 ? 11 : x.number === 2 ? 12 : x.number - 3]++;
+  return c;
 }
 
 /** Search request for the player to move at `ply`, using only what they knew. */
@@ -105,6 +114,7 @@ export function createReplay({ Big2, makeCardEl, saveVerdict = null }) {
   // Review mode (review.js): { at, why, label, onNext }. The position is judged
   // blind: no estimates, no opponent's hand and no later moves until a verdict.
   let review = null;
+  let beliefJob = null;   // pending Big2.beliefs() for the hand-guess view
 
   const name = (id) => moveLabel(Big2.move(id));
 
@@ -147,9 +157,34 @@ export function createReplay({ Big2, makeCardEl, saveVerdict = null }) {
     picked = null; showAll = false; error = '';
     root.classList.remove('hidden');
     render();
+    loadBeliefs();
+  }
+
+  // The net's guess at each hand, from both seats, for every position (one net call each).
+  async function loadBeliefs() {
+    if (!Big2.beliefs || plies.every((p) => p.belief)) return;
+    const mine = plies;
+    const items = [];
+    for (const p of mine)
+      for (const seat of ['cpu', 'player']) {
+        const own = seat === 'cpu' ? p.cpuHand : p.playerHand;
+        const other = seat === 'cpu' ? p.playerHand : p.cpuHand;
+        items.push({ hand: countsOf(own), discard: p.discard, oppCount: other.length,
+                     ownerToMove: p.who === seat, history: p.history });
+      }
+    beliefJob = Big2.beliefs(items);
+    try {
+      const probs = await beliefJob;
+      mine.forEach((p, i) => { p.belief = { cpu: probs[2 * i], player: probs[2 * i + 1] }; });
+      if (plies === mine && isOpen()) render();
+    } catch (e) {
+      if (!String(e).includes('cancelled')) console.error(e);
+    }
+    beliefJob = null;
   }
   function close() {
     stopJob();
+    if (beliefJob) beliefJob.cancel();
     root.classList.add('hidden');
     root.replaceChildren();
   }
@@ -241,6 +276,45 @@ export function createReplay({ Big2, makeCardEl, saveVerdict = null }) {
     return h('section', 'replay-counts-box',
       h('div', 'replay-label', `Cards, as ${ply.who === 'cpu' ? 'the CPU sees them' : 'you see them'}: ${out} not seen, ${opp} of them in the other hand`),
       table);
+  }
+
+  // Heatmap of one seat's guess at the other hand: rows "at least k", columns ranks.
+  // Outlined cells are true (the other hand holds at least k of that rank).
+  function guessBlock(title, probs, truth, size, cap) {
+    const ge = atLeast(probs);
+    const rows = [];
+    for (let k = 1; k <= 4; ++k)
+      rows.push(h('tr', '', h('th', '', `≥${k}`), ...RANKS.map((_, r) => {
+        if (k > RANK_MAX[r]) return h('td', 'na', '');
+        const p = ge[r][k - 1];
+        const td = h('td', truth[r] >= k ? 'truth' : '', p >= 0.005 ? String(Math.round(100 * p)) : '');
+        td.style.background = `rgba(59, 130, 246, ${p.toFixed(3)})`;
+        td.title = `${(100 * p).toFixed(1)}% to hold at least ${k} × ${RANKS[r]}`;
+        return td;
+      })));
+    const ml = mostLikelyHand(probs, size, cap);
+    const show = (counts) => counts.flatMap((c, r) => new Array(c).fill(RANKS[r])).join(' ') || '—';
+    const hit = ml ? ml.counts.reduce((t, c, r) => t + Math.min(c, truth[r]), 0) : 0;
+    return h('div', 'replay-guess',
+      h('div', 'replay-label', title),
+      h('table', 'replay-counts replay-heat',
+        h('thead', '', h('tr', '', h('th', '', ''), ...RANKS.map((r) => h('th', '', r)))),
+        h('tbody', '', ...rows)),
+      h('div', 'replay-guess-line', `Most likely hand: ${ml ? show(ml.counts) : '—'}` +
+        (ml ? `  (${hit} of ${size} cards right)` : '')),
+      h('div', 'replay-guess-line replay-muted', `Actual: ${show(truth)}`));
+  }
+
+  function beliefView(ply) {
+    const box = (...kids) => h('section', 'replay-counts-box replay-belief', ...kids);
+    if (!ply.belief) return box(h('div', 'replay-muted', Big2.beliefs ? 'Working out the net’s hand guesses…' : ''));
+    if (!ply.belief.cpu) return box(h('div', 'replay-muted', 'This model has no hand guess (export it with opp_hand).'));
+    const cpuHand = countsOf(ply.cpuHand), playerHand = countsOf(ply.playerHand);
+    const capFor = (own) => RANK_MAX.map((m, r) => Math.max(0, m - own[r] - ply.discard[r]));
+    return box(
+      h('div', 'replay-label', 'The net’s guess at the other hand (chance, in %, to hold at least k of each rank; outlined = true)'),
+      guessBlock('The CPU’s guess at your hand', ply.belief.cpu, playerHand, ply.playerHand.length, capFor(cpuHand)),
+      guessBlock('The net in your seat: its guess at the CPU’s hand', ply.belief.player, cpuHand, ply.cpuHand.length, capFor(playerHand)));
   }
 
   function moveList() {
@@ -470,7 +544,7 @@ export function createReplay({ Big2, makeCardEl, saveVerdict = null }) {
       h('div', 'replay-body',
         h('div', 'replay-main', boardView(ply), countsView(ply),
           ...(saveVerdict && ply.who === 'cpu' ? [verdictView(ply)] : []),
-          ...(blind() ? [] : [thinkingView(ply)])),
+          ...(blind() ? [] : [thinkingView(ply), beliefView(ply)])),
         moveList()));
 
     const list = root.querySelector('.replay-moves');

@@ -13,7 +13,11 @@
  *              depth2 (default true): every move against every likely reply first, then the
  *              best fully checked move; false: the old plain search, the most-visited move.
  *              { type:'cancel', reqId }   abandon a queued or running search
+ *              { type:'belief', reqId, items:[{ hand:[13], discard:[13], oppCount, ownerToMove, history:[ids] }] }
+ *                 the net's guess at the other hand for each position (output opp_hand; models
+ *                 exported before it return probs: null)
  * Message out: { type:'move', reqId, moveId, info }   (info = Search.explain())
+ *              { type:'belief', reqId, probs:[Float32Array(48) | null] }   P(other holds >= k of each rank)
  *              { type:'progress', reqId, done, total }   (depth 2 may run past total: done <= total kept)
  *              { type:'ready' }   |   { type:'error', reqId?, error }
  */
@@ -76,6 +80,7 @@ async function evalLeaf(feat) {
     policy: out.policy.data,     // Float32Array[138]
     behavior: out.behavior.data, // Float32Array[458]
     qa: out.qa.data,             // Float32Array[458]
+    oppHand: out.opp_hand ? out.opp_hand.data : null,   // Float32Array[48] (newer exports)
   };
 }
 
@@ -132,6 +137,32 @@ async function chooseMove(msg) {
   return { ...search.explain(), timing, objective: SINGLE_GAME ? 'hand' : 'series', ucb: UCB_C > 0 };
 }
 
+// The net's guess at the other player's hand, for each position (replay's hand view).
+async function runBelief(msg) {
+  try {
+    await ready;
+    const probs = [];
+    for (const it of msg.items) {
+      if (cancelled.has(msg.reqId)) throw new Error('cancelled');
+      const out = await evalLeaf({
+        tokens: it.history || [],
+        ourHand: it.hand,
+        oppMax: tbl.oppMaxCounts(it.hand, it.discard),
+        oppSize: it.oppCount,
+        ourSize: it.hand.reduce((a, b) => a + b, 0),
+        ownerToMove: !!it.ownerToMove,
+        myPts: 49, oppPts: 49,   // single-game net
+      });
+      probs.push(out.oppHand ? Array.from(out.oppHand) : null);
+    }
+    self.postMessage({ type: 'belief', reqId: msg.reqId, probs });
+  } catch (e) {
+    self.postMessage({ type: 'error', reqId: msg.reqId, error: String(e && e.stack || e) });
+  } finally {
+    cancelled.delete(msg.reqId);
+  }
+}
+
 // Searches run strictly one at a time: an ONNX session cannot run concurrently,
 // and a replay analysis may still be going when the next hand asks for a move.
 const cancelled = new Set();
@@ -152,6 +183,7 @@ async function runMove(msg) {
 self.onmessage = async (ev) => {
   const msg = ev.data;
   if (msg.type === 'move') { queue = queue.then(() => runMove(msg)); return; }
+  if (msg.type === 'belief') { queue = queue.then(() => runBelief(msg)); return; }
   if (msg.type === 'cancel') { cancelled.add(msg.reqId); return; }
   if (msg.type === 'ping') { await ready; self.postMessage({ type: 'ready' }); }
 };

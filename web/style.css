@@ -645,3 +645,9 @@ nav span { color: #9ca3af; }
 .replay-counts th, .replay-counts td { padding: 4px 9px; text-align: center; border: 1px solid #374151; }
 .replay-counts tbody th { text-align: left; font-weight: 500; white-space: nowrap; }
 .replay-counts .none { color: #6b7280; }
+.replay-belief { display: flex; flex-wrap: wrap; gap: 8px 28px; }
+.replay-belief > .replay-label { flex-basis: 100%; }
+.replay-heat td { min-width: 2.2em; font-size: 0.8em; color: #e5e7eb; }
+.replay-heat td.truth { outline: 2px solid #fbbf24; outline-offset: -2px; }
+.replay-heat td.na { background: #111827; }
+.replay-guess-line { margin-top: 4px; font-size: 0.9em; }
