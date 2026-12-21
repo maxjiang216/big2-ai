@@ -4,151 +4,118 @@
 
 # Big 2 AI
 
-A C++ implementation of the Big 2 card game (Shanghainese variant) with AI players and data collection for machine learning research.
+An AI for two-player Big 2 (Shanghainese variant): a C++ rules engine, an AlphaZero-style
+neural net trained by self-play, a depth-2 search over the opponent's likely replies, and a
+browser game that runs the whole thing client-side.
 
-## Overview
+**Play it:** [big2-ai-iasp.vercel.app](https://big2-ai-iasp.vercel.app). After each hand,
+**Replay** shows what the CPU considered at every move, the replies it expected, and its
+guess at both hands.
 
-- Full rule implementation for the 2-player variant ([RULES.md](RULES.md); the C++ engine in `src/core/` is the source of truth for this repo)
-- Built-in policies: **random**, **greedy**, and **greedy** variants (`greedy_random`, `greedy_random_pass`, `greedy_no_bomb`) with tunable parameters
-- Multi-threaded self-play and Parquet export (`bin/generate_data`)
-- Head-to-head **evaluation** with paired deals and Wilson confidence intervals (`bin/eval_match`), plus **round-robin** tooling for many players
-- Pluggable feature extraction (game-level and turn-level)
-- Tablebase support for opponent-has-one-card endgames
-- Unit tests (`make test_core`)
+## The AI in one page
+
+**The net** (`nn/model_az_seq.py`, "az_seq") sees only what a player can know: the move
+history, its own hand, the most the opponent could hold of each rank, both hand sizes and
+whose turn it is. A small causal transformer reads the history; its summary joins the hand
+inputs in a shared trunk with four heads:
+
+| Head | Question | Used by the search for |
+|---|---|---|
+| value | On my turn: chance I win? | scoring positions |
+| policy | On my turn: which moves look good? | where to look, tie-breaks |
+| behavior | On their turn: what will they play? | weighting their replies |
+| q | On their turn: chance I win after each reply? | first estimate of each reply |
+
+Two training-only heads (the opponent's exact hand, the final margin) regularize the trunk;
+the web replay shows the hand head as "the net's guess at the other hand".
+
+**The search** (`src/players/az_search/`) is expectimax from the player's own point of
+view: the best of our moves, the behavior-weighted average of the opponent's. Depth 2 first
+tries every move against every likely reply, pausing moves that cannot catch the leader,
+then spends the remaining looks on the close moves. Forced wins are proven exactly; an
+exact solver handles a one-card opponent. 200 looks in self-play, up to 1000 or 2.5 s in
+the browser.
+
+**Training** (`scripts/run_climb.sh`): the champion plays itself, a new net trains on the
+last three generations, and it is promoted only if it sweeps (wins both seatings of a deal)
+significantly more deals than the champion. The December climb plateaued at **gen 20**,
+which sweeps the June net in 697 of 715 non-split deals; the June net in turn beat the
+previous hand-built AI (`typed_search`, tables learned from data) 0.57 head to head.
+
+Write-ups of how it got here, what failed, and what the net has learned are in
+[`worklog/`](worklog/): start at
+[`worklog/2026-12-19-clean-data-climb/2026-12-20-01-summary.md`](worklog/2026-12-19-clean-data-climb/2026-12-20-01-summary.md).
 
 ## Rules
 
-Human-readable rules for the Shanghainese-style 2-player variant are in **[RULES.md](RULES.md)** (combinations, bombs, series scoring, etc.). If anything disagrees with the implementation, treat **`src/core/`** as authoritative for this codebase.
+[RULES.md](RULES.md) describes the variant (48-card deck with three aces and one 2,
+16 cards each, bombs that burn any trick, series to 50 points). Where it and the code
+disagree, **`src/core/`** is authoritative.
 
-## Project layout
+## Layout
 
 ```
-.
-├── src/              # Engine: core, simulation, players, features, datagen (see src/README.md)
-├── test/             # Unit tests and perf benchmark source (see test/README.md)
-├── scripts/          # Data generation, eval_match / round-robin drivers, JSON configs, tablebase precompute (see scripts/README.md)
-├── analysis/         # Analyze self-play output, train models, experiments (see analysis/README.md)
-├── research/         # Exploratory C++/Python; binaries under build/research/ via make research (see research/README.md)
-├── build/            # Compiled objects and research binaries (gitignored)
-├── bin/              # Main binaries (gitignored): generate_data, eval_match, test_core, …
-├── assets/           # Images for docs
-├── Makefile
-├── README.md
-└── RULES.md          # Full game rules (variant description)
+src/core/          rules engine: Game, PartialGame (one player's view), Move (468 move ids, pass = 0)
+src/players/       az_search (the net's search), typed_search, pimc, greedy, random, ...
+src/datagen/       self-play (az_selfplay), matches (eval_az_match, eval_match), data export
+nn/                PyTorch models and training (model_az_seq.py, train_az_seq.py),
+                   ONNX export for the web, interpretability tools (nn/interp/)
+web/               the browser game: engine + search in JS, ONNX Runtime Web (web/README.md)
+scripts/           climb, match and analysis drivers; gentle.sh runs heavy jobs at low priority
+test/              C++ unit tests (make test_core); web/test_*.mjs test the JS port
+research/          one-off experiments
+worklog/           the project's notes, decisions and archived results
 ```
 
-## Architecture
+## Build and test
 
-| Component | Role |
-|-----------|------|
-| `Game` | Full game state (hands, discards, legal moves) |
-| `PartialGame` | Imperfect-information view for a player |
-| `Move` | Encoded moves (472 legal move ids) |
-| `Player` | Abstract policy; `RandomPlayer`, `GreedyPlayer`, greedy variants (see `src/players/`) |
-| `player_factory_registry.h` | String → factory for datagen / eval CLIs |
-| `GameSimulator` | one full game |
-| `GameCoordinator` | many games, threaded, writes Parquet |
-| `eval_match` | Pairwise matchups with swapped seats per deal + Wilson CI (`src/datagen/eval_match.cpp`) |
-
-## Prerequisites
-
-- C++17 (GCC or Clang)
-- OpenMP (`-fopenmp` in Makefile)
-- Optional: Apache Arrow / Parquet for `make generate_data`
-
-On Ubuntu/Debian:
+Needs a C++17 compiler with OpenMP. Self-play and NN matches also need Apache Arrow/Parquet
+and LibTorch, which the Makefile takes from the project's Python environment:
 
 ```bash
-sudo apt update
 sudo apt install build-essential libarrow-dev libparquet-dev
+uv sync                        # .venv with torch, pyarrow, onnx, ... (pyproject.toml)
+
+make test_core && ./bin/test_core        # engine tests, no Arrow or torch (what CI runs)
+make az_selfplay eval_az_match           # self-play and matches for the net (Arrow + LibTorch)
+make help                                # more targets
 ```
 
-## Build
+CI runs the C++ tests, the web tests (`node web/test_*.mjs`) and `black --check` (pinned to
+23.3.0).
 
-From the **repository root** (directory containing `Makefile`):
+## Common tasks
+
+Play two nets against each other (paired deals, depth-2 search as in the climb):
 
 ```bash
-make help              # list targets
-make test_core         # unit tests (no Arrow)
-make benchmark         # perf binary (no Arrow)
-make eval_match        # head-to-head evaluation binary (no Arrow)
-make generate_data     # self-play + Parquet (needs libarrow)
-make tablebase_opp1_gen  # build tablebase precompute tool
-make research          # standalone research/*.cpp -> build/research/
+bin/eval_az_match --model-a models/climb2_seq_champ.pt --model-b models/az_seq_group.pt \
+  --deals 1500 --sims 200 --sims-b 200 --device cuda --fuser 0 --slots 2048 --threads 8 \
+  --depth2-a 1 --depth2-b 1 --blocks-a 1 --blocks-b 1 --broad-a 1 --broad-b 1
 ```
 
-## Data generation
+Judge matches by the share of swept deals with its confidence interval, not by game win
+rate: card luck makes most single games a coin flip.
 
-`bin/generate_data` is the single self-play binary: stats on stdout, optional Parquet export, optional `--samples-md` for anomaly game write-ups.
+Continue the climb from the champion, or export a net to the web:
 
 ```bash
-# Example: greedy self-play with full Parquet export
-python3 scripts/generate_data.py scripts/configs/greedy.json --compile
-
-# Or: generate Parquet then the analysis report (see scripts/configs/*.json)
-./scripts/run.sh scripts/configs/test.json
+OUT=climb3_seq NET=seq FROM=climb2_seq FROM_GEN=20 SEED=200000 scripts/run_climb.sh
+uv run python -m nn.export_az_seq_onnx --model models/climb2_seq_champ.pt --out web/model.onnx
+# then bump ?v= on MODEL_URL in web/worker.js: the model is cached as immutable
 ```
 
-Writes `<output_path>_game.parquet` and `<output_path>_turn.parquet` when `output_path` and feature lists are set in the config.
+Counterfactual playouts (replay a real deal, play two alternative moves out):
+`scripts/counterfactual.py`, `scripts/binary_cf.py`, `eval_az_match --positions`.
 
-Self-play `--player` uses the same policy **names** as evaluation (`random`, `greedy`, `greedy_random`, `greedy_random_pass`, `greedy_no_bomb`, …). The `bin/generate_data` CLI currently instantiates variants with **parameter 0**; use `eval_match` or the round-robin scripts to compare non-zero parameters (see `scripts/README.md`).
+Classic baselines (`random`, `greedy` and variants, `pimc`, `typed_search`) are registered
+in `src/players/player_factory_registry.h`; `bin/eval_match --p0 greedy --p1 random`
+compares them without a net.
 
-## Evaluation (two policies)
-
-`bin/eval_match` runs **paired** games: for each deal, both seats are played so card luck averages out. It prints win counts, a **95% Wilson** interval, and a significance line.
-
-```bash
-make eval_match
-./bin/eval_match --p0 greedy --p1 random --deals 10000 --seed 42
-```
-
-**Convenience:** `scripts/run_eval_match.sh` loads JSON, saves `analysis/eval_match_last.log`, and runs `scripts/analyze_eval_match.py` on the output.
-
-**Round robin:** `scripts/run_round_robin.sh` (or `scripts/round_robin_eval.py`) runs `eval_match` for every unordered pair of players from a JSON list—useful for comparing baselines (`random`, `greedy`) against many variant settings. See `scripts/configs/round_robin_example.json` and `scripts/README.md`.
-
-## Tablebase
-
-Precompute the opponent-1-card tablebase binary (used at runtime if loaded):
-
-```bash
-make tablebase_opp1_gen
-./bin/tablebase_opp1_gen [out.bin] [samples.txt]
-```
-
-Point the engine at the file via your player/load path (see `src/core/tablebase_opp1.*`).
-
-## Tests
-
-```bash
-make test_core
-./bin/test_core
-```
-
-## Python analysis
-
-Dependencies are declared in **`pyproject.toml`** and locked with **[uv](https://docs.astral.sh/uv/)**. From the repo root:
-
-```bash
-uv sync                    # create .venv and install numpy, pandas, pyarrow, scikit-learn, …
-uv run python analysis/train_linear_rollout.py data/pimc20_selfplay_turn.parquet --out data/linear_rollout_w.txt --top-k 35
-# or: source .venv/bin/activate && python analysis/train_linear_rollout.py …
-```
-
-Optional extras (e.g. Seaborn for some notebooks/scripts): `uv sync --extra analysis`.
-
-**Parquet reports** (after `generate_data`): with `game_features.parquet` / `turn_features.parquet` in the current directory, or pass paths explicitly:
-
-```bash
-uv run python analysis/analysis.py
-```
-
-**Eval logs:** summarize a saved `eval_match` transcript:
-
-```bash
-python3 scripts/analyze_eval_match.py --file analysis/eval_match_last.log
-```
+Models (`models/`) and self-play data (`data/`) are not in git.
 
 ## See also
 
-- **[RULES.md](RULES.md)** — full rules for the card variant
-- Per-directory docs: [`scripts/README.md`](scripts/README.md), [`src/README.md`](src/README.md), [`analysis/README.md`](analysis/README.md), [`test/README.md`](test/README.md), [`research/README.md`](research/README.md)
+[RULES.md](RULES.md) · [web/README.md](web/README.md) · [worklog/README.md](worklog/README.md)
+· per-directory notes in [`src/`](src/README.md), [`scripts/`](scripts/README.md),
+[`test/`](test/README.md), [`research/`](research/README.md)
