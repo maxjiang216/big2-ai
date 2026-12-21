@@ -37,6 +37,7 @@
 #include <optional>
 #include <random>
 #include <utility>
+#include <unordered_map>
 #include <vector>
 
 namespace az_search {
@@ -147,6 +148,19 @@ struct SearchConfig {
   int endgame_nodes = 200000;
   bool endgame_opp1 = true;  // false: no opp1 solver; one-card positions ask the net too
   int reply_group = 8;  // broad: most replies asked for together below the first phase
+  // broad: second phase asks, anywhere below the root, the position with the largest
+  // relevance x reach x leaf error. relevance of a root move = chance it ends above the
+  // leader (normal, gap over the combined room to move of both, Search::uncertainty);
+  // at our deeper choices the same chance against our best move there. reach = product
+  // of the opponent's reply chances. leaf error = sqrt(v(1 - v)), times mid_err where a
+  // trick is still open (someone must follow), since the net is less sure there. A
+  // paused root move takes part too. Overrides flip_spread and ucb_c. 0: off.
+  int frontier = 0;
+  // depth2 second phase: stop once the leader's value - stop_k * its room to move (sd of
+  // Search::uncertainty) beats every other finished move's value + stop_k * its room and
+  // every paused move's best case. Checked every 16 looks. 0: off (use the whole budget).
+  float stop_k = 0.0f;
+  float mid_err = 1.0f;
   // Proven wins (prove_forced_win) at every node of ours: how many moves the
   // opponent could answer a proven line may contain. 0: only unbeatable moves.
   int proof_beatable = 1;
@@ -375,6 +389,12 @@ private:
   // `bar`, if given, gets the value of the best finished move (-1: none yet).
   Edge *next_unchecked(int &reply, float *bar = nullptr);
   Edge *select_contender();
+  bool confident() const;  // stop_k: the leader is safe
+  // cfg.frontier: score each subtree's best position to ask (see SearchConfig::frontier).
+  struct Front { double score = 0.0, sd = 0.0; Edge *next = nullptr; };
+  Front front_eval(Node *n, std::unordered_map<const Node *, Edge *> &choice) const;
+  double leaf_err(float v, bool mid) const;
+  bool ask_frontier(std::vector<EvalFeatures> &out);  // false: nothing worth asking
   // Helpers of select_looks(). ask() adds a child of path_.back() to the batch unless
   // the game is over there; step_into() makes that child the end of the path.
   void ask(Edge &e, std::vector<EvalFeatures> &out);
@@ -402,6 +422,7 @@ private:
   std::vector<int> contender_looks_;             // per root edge: second-phase looks
   int stage_ = 0;                                // line_cut: 0, 1, 2 for 4x, 2x, 1x
   bool settled_ = false;                         // line_cut: no line left to look at
+  int stop_checked_ = 0;                         // stop_k: looks at the last check
   std::vector<int> history_;                     // game start -> root (prefix)
   std::vector<int> path_tokens_;                 // root -> current leaf tokens
   int looks_ = 0;                                // selections since advance_root

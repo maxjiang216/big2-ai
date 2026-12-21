@@ -77,6 +77,8 @@ using namespace az_seq_record;
 
 // Full depth-2 search, see SearchConfig::depth2.
 static bool g_depth2 = false;
+static int g_frontier = 0;  // SearchConfig::frontier
+static float g_mid_err = 1.0f, g_stop_k = 0.0f;
 static float g_tau = 0.0455f;
 // depth2: the move played is sampled from value shares at this tau; the policy
 // target keeps g_tau. 0: same as g_tau.
@@ -401,6 +403,9 @@ static void run_search_selfplay(NNEvaluator &nn, int total_games, int slots_n,
         sc.line_cut = g_line_cut;
         sc.move_cut = g_move_cut;
         sc.contender_gap = g_gap;
+        sc.frontier = g_frontier;
+        sc.mid_err = g_mid_err;
+        sc.stop_k = g_stop_k;
         sc.skip_moves = g_skip_moves;
         tr = std::make_unique<Search>(st, s.history, sc);
       } else {
@@ -677,6 +682,9 @@ int main(int argc, char **argv) {
   const int sims = std::atoi(arg(argc, argv, "--sims", "100"));
   const int slots = std::atoi(arg(argc, argv, "--slots", "256"));
   g_depth2 = std::atoi(arg(argc, argv, "--depth2", "0"));
+  g_frontier = std::atoi(arg(argc, argv, "--frontier", "0"));
+  g_mid_err = (float)std::atof(arg(argc, argv, "--mid-err", "1"));
+  g_stop_k = (float)std::atof(arg(argc, argv, "--stop-k", "0"));
   g_tau = (float)std::atof(arg(argc, argv, "--tau", "0.0455"));
   g_play_tau = (float)std::atof(arg(argc, argv, "--play-tau", "0"));
   if (const std::string tf = arg(argc, argv, "--trace", ""); !tf.empty()) {
