@@ -337,9 +337,9 @@ class Big2NetSeqAZ(nn.Module):
         x = self.tok_proj(F.embedding(toks, self.token_feats))
         x = x + F.embedding(pos, self.pos_emb)
         S = T + K
-        pre = (
-            torch.arange(P1, device=dev).unsqueeze(0) < plen.unsqueeze(1)
-        ).unsqueeze(1)
+        pre = (torch.arange(P1, device=dev).unsqueeze(0) < plen.unsqueeze(1)).unsqueeze(
+            1
+        )
         causal = (ar_t.unsqueeze(1) >= ar_t.unsqueeze(0)).unsqueeze(0).expand(G, T, T)
         on_path = torch.cat([causal, real.unsqueeze(1).expand(G, K, T)], dim=1)
         ar_k = torch.arange(K, device=dev)

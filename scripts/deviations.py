@@ -38,7 +38,10 @@ shape = lambda m: SHAPE.get(int(COMBO[m]), "straight" if COMBO[m] <= 14 else "ru
 RANKS = "3 4 5 6 7 8 9 10 J Q K A 2".split()
 # Moves that contain each rank, for the "cover the lowest card first" recursion.
 NONPASS = np.arange(1, len(MOVES))
-BY_LOW = [NONPASS[(CARDS[NONPASS, r] > 0) & (CARDS[NONPASS, :r].sum(1) == 0)] for r in range(13)]
+BY_LOW = [
+    NONPASS[(CARDS[NONPASS, r] > 0) & (CARDS[NONPASS, :r].sum(1) == 0)]
+    for r in range(13)
+]
 
 
 @lru_cache(maxsize=None)
@@ -72,7 +75,9 @@ for (g, h), d in stats.groupby(["game_id", "hist_idx"], sort=False):
     base = plays(tuple(hand))
     after = {m: plays(tuple(hand - CARDS[m])) for m in ids if m != 0}
     clean = [m for m in after if after[m] == base - 1]
-    if not lead:  # answering: a bomb is not a natural answer (answers to bombs drop out)
+    if (
+        not lead
+    ):  # answering: a bomb is not a natural answer (answers to bombs drop out)
         clean = [m for m in clean if COMBO[m] != 5]
     if not clean:
         continue
@@ -93,12 +98,21 @@ for (g, h), d in stats.groupby(["game_id", "hist_idx"], sort=False):
         bucket = "other_shape"
     rows.append(
         dict(
-            game=g, hist=h, lead=lead, our=int(d["our_size"].iloc[0]),
-            opp=int(d["opp_size"].iloc[0]), bucket=bucket, nat=nat, choice=choice,
+            game=g,
+            hist=h,
+            lead=lead,
+            our=int(d["our_size"].iloc[0]),
+            opp=int(d["opp_size"].iloc[0]),
+            bucket=bucket,
+            nat=nat,
+            choice=choice,
             gap=value[choice] - value.get(nat, np.nan),
-            looks_c=looks[choice], looks_n=looks.get(nat, 0),
-            prior_c=prior[choice], prior_n=prior.get(nat, np.nan),
-            nat_shape=shape(nat), n_clean=len(clean),
+            looks_c=looks[choice],
+            looks_n=looks.get(nat, 0),
+            prior_c=prior[choice],
+            prior_n=prior.get(nat, np.nan),
+            nat_shape=shape(nat),
+            n_clean=len(clean),
         )
     )
 
@@ -113,7 +127,8 @@ for by in ("lead", "phase"):
 dev = r[r["bucket"] != "natural"]
 print("deviations, by bucket:")
 print(
-    dev.groupby("bucket").agg(
+    dev.groupby("bucket")
+    .agg(
         n=("gap", "size"),
         gap_med=("gap", "median"),
         gap_lt_2pt=("gap", lambda x: (x < 0.02).mean()),
@@ -123,13 +138,23 @@ print(
         prior_choice=("prior_c", "median"),
         prior_natural=("prior_n", "median"),
         net_agrees=("prior_c", "size"),
-    ).assign(net_agrees=lambda t: dev.assign(a=dev.prior_c > dev.prior_n).groupby("bucket")["a"].mean())
-    .round(3).to_string()
+    )
+    .assign(
+        net_agrees=lambda t: dev.assign(a=dev.prior_c > dev.prior_n)
+        .groupby("bucket")["a"]
+        .mean()
+    )
+    .round(3)
+    .to_string()
 )
-print("\nnet_agrees = the prior already preferred the deviation (search did not invent it).")
+print(
+    "\nnet_agrees = the prior already preferred the deviation (search did not invent it)."
+)
 sus = dev[(dev.gap < 0.02) & (dev.looks_n < 20) & (dev.prior_n > dev.prior_c)]
-print(f"suspect (gap < 2 pts, natural < 20 looks, prior favoured natural): {len(sus)} "
-      f"= {len(sus) / len(r):.1%} of decisions, {len(sus) / max(len(dev), 1):.1%} of deviations")
+print(
+    f"suspect (gap < 2 pts, natural < 20 looks, prior favoured natural): {len(sus)} "
+    f"= {len(sus) / len(r):.1%} of decisions, {len(sus) / max(len(dev), 1):.1%} of deviations"
+)
 out = f"{tag}_deviations.parquet"
 r.to_parquet(out)
 print(f"rows -> {out}")

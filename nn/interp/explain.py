@@ -34,7 +34,10 @@ def forward_from_feats(model, C, tokfeat, hand48, opp48, osz, usz, legal_mask):
     """tokfeat [1, T, 48] card features per history move (differentiable)."""
     x = model.tok_proj(tokfeat)
     B, T, _ = x.shape
-    x = torch.cat([model.bos.view(1, 1, -1).expand(B, 1, -1), x], 1) + model.pos_emb[: T + 1]
+    x = (
+        torch.cat([model.bos.view(1, 1, -1).expand(B, 1, -1), x], 1)
+        + model.pos_emb[: T + 1]
+    )
     S = T + 1
     causal = torch.triu(torch.full((S, S), model.neg_mask, device=x.device), diagonal=1)
     for blk in model.blocks:
@@ -51,11 +54,15 @@ def forward_from_feats(model, C, tokfeat, hand48, opp48, osz, usz, legal_mask):
 
 def explain_row(model, C, d, i, dev) -> str:
     hist = int(d["hist"][i])
-    tok = torch.as_tensor(d["tokens"][i][:hist].astype(np.int64), device=dev).view(1, -1)
+    tok = torch.as_tensor(d["tokens"][i][:hist].astype(np.int64), device=dev).view(
+        1, -1
+    )
     feats = F.embedding(tok, model.token_feats)  # [1, T, 48]
     hand = torch.as_tensor(d["hand"][i].astype(np.int64), device=dev).view(1, 13)
     hand48 = encode_exact_t(hand)
-    opp48 = encode_thermo_t(torch.as_tensor(d["oppmax"][i].astype(np.int64), device=dev).view(1, 13))
+    opp48 = encode_thermo_t(
+        torch.as_tensor(d["oppmax"][i].astype(np.int64), device=dev).view(1, 13)
+    )
     osz = torch.tensor([d["osz"][i] / 16.0], device=dev, dtype=torch.float32)
     usz = torch.tensor([d["usz"][i] / 16.0], device=dev, dtype=torch.float32)
     top = int(d["ptop"][i])
@@ -63,7 +70,10 @@ def explain_row(model, C, d, i, dev) -> str:
     # the move table: every move whose cards fit my hand (+ pass); beats-the-trick is not
     # needed for attribution of the favourite move's log-prob relative to that set.
     from nn.interp.concepts import CARDS
-    fits = torch.as_tensor((CARDS <= d["hand"][i][None, :]).all(1), device=dev).view(1, -1)
+
+    fits = torch.as_tensor((CARDS <= d["hand"][i][None, :]).all(1), device=dev).view(
+        1, -1
+    )
     fits[0, 0] = True
     out = []
     for target in ("value", "move"):
@@ -82,8 +92,11 @@ def explain_row(model, C, d, i, dev) -> str:
         ah = (gh / STEPS * hand48)[0].detach().cpu().numpy()  # per hand bit
         # per rank
         from nn.dataset import RANK_MAX_COUNTS
+
         off = np.r_[0, np.cumsum(RANK_MAX_COUNTS)[:-1]]
-        ar = np.array([ah[off[r]:off[r] + RANK_MAX_COUNTS[r]].sum() for r in range(13)])
+        ar = np.array(
+            [ah[off[r] : off[r] + RANK_MAX_COUNTS[r]].sum() for r in range(13)]
+        )
         side = int(d["side"][i])
         lab = "win chance" if target == "value" else f"choosing {move_text(top)}"
         out.append(f"\nattribution for {lab}:")
@@ -92,9 +105,14 @@ def explain_row(model, C, d, i, dev) -> str:
             if abs(at[j]) < 1e-3:
                 continue
             who = "me" if ((hist - j) % 2) == (1 - side) else "opp"
-            out.append(f"  history #{j + 1} {who}: {move_text(int(tok[0, j]))}: {at[j]:+.3f}")
+            out.append(
+                f"  history #{j + 1} {who}: {move_text(int(tok[0, j]))}: {at[j]:+.3f}"
+            )
         hr = [r for r in np.argsort(-np.abs(ar)) if d["hand"][i][r] > 0][:5]
-        out.append("  my cards: " + ", ".join(f"{RANKS[r]}x{int(d['hand'][i][r])} {ar[r]:+.3f}" for r in hr))
+        out.append(
+            "  my cards: "
+            + ", ".join(f"{RANKS[r]}x{int(d['hand'][i][r])} {ar[r]:+.3f}" for r in hr)
+        )
     return position_text(d, i) + "\n" + "\n".join(out)
 
 

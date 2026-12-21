@@ -34,8 +34,14 @@ def load_model(path: str, dev) -> Big2NetSeqAZ:
     scripted = torch.jit.load(path, map_location="cpu")
     n_layers, n_heads, _hd, d_model, seq_cap = scripted.config()
     sd = scripted.state_dict()
-    model = Big2NetSeqAZ(load_token_feats(), d_model=d_model, n_layers=n_layers, n_heads=n_heads,
-                         d_ff=sd["blocks.0.ff1.weight"].shape[0], seq_cap=seq_cap)
+    model = Big2NetSeqAZ(
+        load_token_feats(),
+        d_model=d_model,
+        n_layers=n_layers,
+        n_heads=n_heads,
+        d_ff=sd["blocks.0.ff1.weight"].shape[0],
+        seq_cap=seq_cap,
+    )
     missing, unexpected = model.load_state_dict(sd, strict=False)
     assert not unexpected and not missing, (missing, unexpected)
     return model.to(dev).eval()
@@ -56,15 +62,38 @@ def main() -> None:
     cfg = ap.parse_args()
     dev = torch.device(cfg.device)
     model = load_model(cfg.model, dev)
-    triple = (f"{cfg.data}_games.parquet", f"{cfg.data}_player.parquet", f"{cfg.data}_opp.parquet")
+    triple = (
+        f"{cfg.data}_games.parquet",
+        f"{cfg.data}_player.parquet",
+        f"{cfg.data}_opp.parquet",
+    )
     _, loader = make_seq_split([triple], 128, dev, val_frac=cfg.frac, seed=cfg.seed)
 
     from nn.model_az import load_compose_matrix
     from nn.train_az_seq import masked_log_softmax
 
     C = load_compose_matrix().to(dev)
-    keys = ["side", "hist", "tokens", "hand", "oppmax", "opp_true", "osz", "usz", "value_t",
-            "margin", "h", "z", "v", "m", "oh", "ptop", "ptop_p", "nlegal", "gidx"]
+    keys = [
+        "side",
+        "hist",
+        "tokens",
+        "hand",
+        "oppmax",
+        "opp_true",
+        "osz",
+        "usz",
+        "value_t",
+        "margin",
+        "h",
+        "z",
+        "v",
+        "m",
+        "oh",
+        "ptop",
+        "ptop_p",
+        "nlegal",
+        "gidx",
+    ]
     out = {k: [] for k in keys}
     goff = 0
     with torch.no_grad():
@@ -78,15 +107,23 @@ def main() -> None:
                 if n == 0:
                     continue
                 h = _gather_h(H, local, batch[f"{pre}_hist"])
-                args = (batch[f"{pre}_hand"], batch[f"{pre}_opp"], batch[f"{pre}_osz"],
-                        batch[f"{pre}_usz"], torch.full((n,), otm, device=dev),
-                        batch[f"{pre}_mpts"], batch[f"{pre}_opts"])
+                args = (
+                    batch[f"{pre}_hand"],
+                    batch[f"{pre}_opp"],
+                    batch[f"{pre}_osz"],
+                    batch[f"{pre}_usz"],
+                    torch.full((n,), otm, device=dev),
+                    batch[f"{pre}_mpts"],
+                    batch[f"{pre}_opts"],
+                )
                 z = trunk(model, h, *args)
                 v = model.value_head(z)
                 m = torch.tanh(model.margin_head(z)).squeeze(-1)
                 oh = torch.sigmoid(model.opp_hand_head(z))
                 if pre == "p":
-                    lp = masked_log_softmax(model.policy_head(z) @ C.t(), batch["p_mask"])
+                    lp = masked_log_softmax(
+                        model.policy_head(z) @ C.t(), batch["p_mask"]
+                    )
                     pv, pi = lp.exp().max(1)
                     nl = batch["p_mask"].sum(1)
                 else:
@@ -98,15 +135,29 @@ def main() -> None:
                 out["hist"].append(batch[f"{pre}_hist"].cpu().numpy().astype(np.int16))
                 out["tokens"].append(tok[lc].numpy())
                 out["gidx"].append((lc + goff).numpy().astype(np.int32))
-                out["hand"].append(batch[f"{pre}_hand_cnt"].cpu().numpy().astype(np.int8)
-                                   if f"{pre}_hand_cnt" in batch else
-                                   _exact_to_counts(batch[f"{pre}_hand"]))
-                out["oppmax"].append(batch[f"{pre}_oppmax_cnt"].cpu().numpy().astype(np.int8))
-                out["opp_true"].append(batch[f"{pre}_opp_hand_cnt"].cpu().numpy().astype(np.int8))
-                out["osz"].append(np.rint(batch[f"{pre}_osz"].cpu().numpy() * 16).astype(np.int8))
-                out["usz"].append(np.rint(batch[f"{pre}_usz"].cpu().numpy() * 16).astype(np.int8))
-                out["value_t"].append(batch[f"{pre}_value"].cpu().numpy().astype(np.float32))
-                out["margin"].append(batch[f"{pre}_margin_raw"].cpu().numpy().astype(np.int8))
+                out["hand"].append(
+                    batch[f"{pre}_hand_cnt"].cpu().numpy().astype(np.int8)
+                    if f"{pre}_hand_cnt" in batch
+                    else _exact_to_counts(batch[f"{pre}_hand"])
+                )
+                out["oppmax"].append(
+                    batch[f"{pre}_oppmax_cnt"].cpu().numpy().astype(np.int8)
+                )
+                out["opp_true"].append(
+                    batch[f"{pre}_opp_hand_cnt"].cpu().numpy().astype(np.int8)
+                )
+                out["osz"].append(
+                    np.rint(batch[f"{pre}_osz"].cpu().numpy() * 16).astype(np.int8)
+                )
+                out["usz"].append(
+                    np.rint(batch[f"{pre}_usz"].cpu().numpy() * 16).astype(np.int8)
+                )
+                out["value_t"].append(
+                    batch[f"{pre}_value"].cpu().numpy().astype(np.float32)
+                )
+                out["margin"].append(
+                    batch[f"{pre}_margin_raw"].cpu().numpy().astype(np.int8)
+                )
                 out["h"].append(h.cpu().numpy().astype(np.float16))
                 out["z"].append(z.cpu().numpy().astype(np.float16))
                 out["v"].append(v.cpu().numpy().astype(np.float32))
@@ -119,7 +170,9 @@ def main() -> None:
     res = {k: np.concatenate(v) for k, v in out.items()}
     os.makedirs(os.path.dirname(cfg.out) or ".", exist_ok=True)
     np.savez_compressed(cfg.out, **res)
-    print(f"{len(res['side']):,} rows ({res['side'].sum():,} to move) from {goff:,} games -> {cfg.out}")
+    print(
+        f"{len(res['side']):,} rows ({res['side'].sum():,} to move) from {goff:,} games -> {cfg.out}"
+    )
 
 
 def _exact_to_counts(e: torch.Tensor) -> np.ndarray:
@@ -130,7 +183,7 @@ def _exact_to_counts(e: torch.Tensor) -> np.ndarray:
     out = np.zeros((e.shape[0], 13), np.int8)
     o = 0
     for r, mx in enumerate(RANK_MAX_COUNTS):
-        out[:, r] = (e[:, o:o + mx] * np.arange(1, mx + 1)).sum(1)
+        out[:, r] = (e[:, o : o + mx] * np.arange(1, mx + 1)).sum(1)
         o += mx
     return out
 

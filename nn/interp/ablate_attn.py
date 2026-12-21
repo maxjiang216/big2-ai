@@ -30,22 +30,38 @@ def losses(model, C, batch, h_p, h_o, mod):
     out = {}
     for pre, h, otm in (("p", h_p, 1.0), ("o", h_o, 0.0)):
         n = h.shape[0]
-        a = dict(h=h, hand=batch[f"{pre}_hand"], opp=batch[f"{pre}_opp"],
-                 osz=batch[f"{pre}_osz"], usz=batch[f"{pre}_usz"])
+        a = dict(
+            h=h,
+            hand=batch[f"{pre}_hand"],
+            opp=batch[f"{pre}_opp"],
+            osz=batch[f"{pre}_osz"],
+            usz=batch[f"{pre}_usz"],
+        )
         if mod:
             a = mod(a)
-        z = model._readout_x(a["h"], a["hand"], a["opp"], a["osz"], a["usz"],
-                             torch.full((n,), otm, device=h.device), batch[f"{pre}_mpts"],
-                             batch[f"{pre}_opts"])
+        z = model._readout_x(
+            a["h"],
+            a["hand"],
+            a["opp"],
+            a["osz"],
+            a["usz"],
+            torch.full((n,), otm, device=h.device),
+            batch[f"{pre}_mpts"],
+            batch[f"{pre}_opts"],
+        )
         if pre == "p":
             v = model.value_head(z).clamp(EPS, 1 - EPS)
-            out["value_bce"] = F.binary_cross_entropy(v, batch["p_value"], reduction="sum").item()
+            out["value_bce"] = F.binary_cross_entropy(
+                v, batch["p_value"], reduction="sum"
+            ).item()
             lp = masked_log_softmax(model.policy_head(z) @ C.t(), batch["p_mask"])
             out["policy_ce"] = -(batch["p_policy"] * lp).sum().item()
             out["np"] = n
         else:
             lb = masked_log_softmax(model.behavior_head(z), batch["o_mask"])
-            out["behavior_nll"] = F.nll_loss(lb, batch["o_target"], reduction="sum").item()
+            out["behavior_nll"] = F.nll_loss(
+                lb, batch["o_target"], reduction="sum"
+            ).item()
             out["no"] = n
     return out
 
@@ -89,12 +105,25 @@ def main() -> None:
     dev = torch.device(cfg.device)
     model = load_model(cfg.model, dev)
     C = load_compose_matrix().to(dev)
-    triple = (f"{cfg.data}_games.parquet", f"{cfg.data}_player.parquet", f"{cfg.data}_opp.parquet")
+    triple = (
+        f"{cfg.data}_games.parquet",
+        f"{cfg.data}_player.parquet",
+        f"{cfg.data}_opp.parquet",
+    )
     _, loader = make_seq_split([triple], 128, dev, val_frac=0.5, seed=1)
 
     tot = {k: {} for k in ABL}
     L, Hh = model.n_layers, model.n_heads
-    cats = ["BOS", "last move", "2 back", "own moves", "opp moves", "passes", "plays", "dist"]
+    cats = [
+        "BOS",
+        "last move",
+        "2 back",
+        "own moves",
+        "opp moves",
+        "passes",
+        "plays",
+        "dist",
+    ]
     acc = np.zeros((L, Hh, len(cats)))
     nrow = 0
     seen = 0
@@ -118,10 +147,14 @@ def main() -> None:
             for li, p in enumerate(maps):
                 a = p[loc, :, hi, :]  # [n, H, S]
                 valid = (ar.unsqueeze(0) <= hi.unsqueeze(1)).float()  # [n, S]
-                mvid = torch.cat([torch.zeros_like(tok[:, :1]), tok], 1)[loc]  # key j -> move id
+                mvid = torch.cat([torch.zeros_like(tok[:, :1]), tok], 1)[
+                    loc
+                ]  # key j -> move id
                 is_pass = ((mvid == 0) & (ar.unsqueeze(0) >= 1)).float() * valid
                 is_play = ((mvid != 0) & (ar.unsqueeze(0) >= 1)).float() * valid
-                opp = (((hi.unsqueeze(1) - (ar.unsqueeze(0) - 1)) % 2) == 1).float() * valid
+                opp = (
+                    ((hi.unsqueeze(1) - (ar.unsqueeze(0) - 1)) % 2) == 1
+                ).float() * valid
                 opp[:, 0] = 0
                 own = valid.clone()
                 own[:, 0] = 0
@@ -130,7 +163,10 @@ def main() -> None:
                     (ar.unsqueeze(0) == 0).float().expand_as(valid),
                     (ar.unsqueeze(0) == hi.unsqueeze(1)).float(),
                     (ar.unsqueeze(0) == hi.unsqueeze(1) - 1).float(),
-                    own, opp, is_pass, is_play,
+                    own,
+                    opp,
+                    is_pass,
+                    is_play,
                 ]
                 for ci, m in enumerate(masks):
                     acc[li, :, ci] += (a * m.unsqueeze(1)).sum((0, 2)).cpu().numpy()
@@ -141,12 +177,18 @@ def main() -> None:
             if seen >= cfg.games:
                 break
 
-    print(f"ablations over {seen} games ({tot['none']['np']:.0f} player rows, {tot['none']['no']:.0f} opp rows)")
+    print(
+        f"ablations over {seen} games ({tot['none']['np']:.0f} player rows, {tot['none']['no']:.0f} opp rows)"
+    )
     print(f"{'ablation':20s} {'value BCE':>10s} {'policy CE':>10s} {'behav NLL':>10s}")
     for name, t in tot.items():
-        print(f"{name:20s} {t['value_bce'] / t['np']:10.4f} {t['policy_ce'] / t['np']:10.4f} "
-              f"{t['behavior_nll'] / t['no']:10.4f}")
-    print(f"\nattention from the readout (owner to move, hist >= 2; {nrow} rows). Shares; dist = mean moves back")
+        print(
+            f"{name:20s} {t['value_bce'] / t['np']:10.4f} {t['policy_ce'] / t['np']:10.4f} "
+            f"{t['behavior_nll'] / t['no']:10.4f}"
+        )
+    print(
+        f"\nattention from the readout (owner to move, hist >= 2; {nrow} rows). Shares; dist = mean moves back"
+    )
     print("layer.head " + " ".join(f"{c:>9s}" for c in cats))
     for li in range(L):
         for hh in range(Hh):

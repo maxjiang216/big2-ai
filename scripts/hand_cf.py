@@ -28,7 +28,11 @@ DECK = [4] * 11 + [3, 1]  # util.h max_cards_in_deck_for_rank: three aces, one 2
 
 
 def name(m: int) -> str:
-    return "PASS" if m == 0 else "".join(RANKS[r] * c for r, c in enumerate(MOVES[m]["cards"]))
+    return (
+        "PASS"
+        if m == 0
+        else "".join(RANKS[r] * c for r, c in enumerate(MOVES[m]["cards"]))
+    )
 
 
 def mid(s: str) -> int:
@@ -61,10 +65,20 @@ def make(hand_file: str, spec: str, n: int, out: str) -> None:
         hist = [p["moveId"] for p in plies[:ply]]
         mover = seat[plies[ply]["who"]]
         opp = 1 - mover
-        played_opp = sum((np.array(MOVES[p["moveId"]]["cards"]) for p in plies[:ply]
-                          if seat[p["who"]] == opp), np.zeros(13, int))
+        played_opp = sum(
+            (
+                np.array(MOVES[p["moveId"]]["cards"])
+                for p in plies[:ply]
+                if seat[p["who"]] == opp
+            ),
+            np.zeros(13, int),
+        )
         held_opp = dealt[opp].sum() - played_opp.sum()
-        pool = [r for r in range(13) for _ in range(DECK[r] - dealt[mover][r] - played_opp[r])]
+        pool = [
+            r
+            for r in range(13)
+            for _ in range(DECK[r] - dealt[mover][r] - played_opp[r])
+        ]
         deals = []
         for _ in range(n):
             h = played_opp.copy()
@@ -76,7 +90,11 @@ def make(hand_file: str, spec: str, n: int, out: str) -> None:
             a = mid(alt)
             for h in deals:
                 hands = {mover: dealt[mover], opp: h}
-                lines.append(" ".join(map(str, [first, *hands[0], *hands[1], len(hist), *hist, b, a])))
+                lines.append(
+                    " ".join(
+                        map(str, [first, *hands[0], *hands[1], len(hist), *hist, b, a])
+                    )
+                )
                 meta.append([ply, plies[ply]["who"], base, alt])
     json.dump(meta, open(out + ".meta.json", "w"))
     open(out, "w").write("\n".join(lines) + "\n")
@@ -88,15 +106,21 @@ def report(pos: str, dump: str) -> None:
     assert len(won) == 2 * len(meta)
     groups = {}
     for i, (ply, who, base, alt) in enumerate(meta):
-        groups.setdefault((ply, who, base, alt), []).append((won[2 * i], won[2 * i + 1]))
-    print(f"{'ply':>3} {'who':6} {'played':>8} {'alt':>8} {'n':>4} {'played%':>8} {'alt%':>6} "
-          f"{'alt-played':>10}  95% CI")
+        groups.setdefault((ply, who, base, alt), []).append(
+            (won[2 * i], won[2 * i + 1])
+        )
+    print(
+        f"{'ply':>3} {'who':6} {'played':>8} {'alt':>8} {'n':>4} {'played%':>8} {'alt%':>6} "
+        f"{'alt-played':>10}  95% CI"
+    )
     for (ply, who, base, alt), r in groups.items():
         r = np.array(r)
         d = r[:, 1] - r[:, 0]
         m, se = d.mean(), d.std(ddof=1) / np.sqrt(len(d))
-        print(f"{ply:>3} {who:6} {base:>8} {alt:>8} {len(d):>4} {r[:, 0].mean():>8.3f} "
-              f"{r[:, 1].mean():>6.3f} {m:>+10.3f}  [{m - 1.96 * se:+.3f}, {m + 1.96 * se:+.3f}]")
+        print(
+            f"{ply:>3} {who:6} {base:>8} {alt:>8} {len(d):>4} {r[:, 0].mean():>8.3f} "
+            f"{r[:, 1].mean():>6.3f} {m:>+10.3f}  [{m - 1.96 * se:+.3f}, {m + 1.96 * se:+.3f}]"
+        )
 
 
 if __name__ == "__main__":

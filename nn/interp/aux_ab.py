@@ -47,10 +47,14 @@ _OFF = None
 
 def _counts(exact48):
     from nn.dataset import RANK_MAX_COUNTS
+
     global _OFF
     if _OFF is None:
         _OFF = torch.cat([torch.arange(1, m + 1) for m in RANK_MAX_COUNTS]).float()
-        _OFF = (_OFF, torch.repeat_interleave(torch.arange(13), torch.tensor(RANK_MAX_COUNTS)))
+        _OFF = (
+            _OFF,
+            torch.repeat_interleave(torch.arange(13), torch.tensor(RANK_MAX_COUNTS)),
+        )
     w, rk = _OFF[0].to(exact48.device), _OFF[1].to(exact48.device)
     out = torch.zeros(exact48.shape[0], 13, device=exact48.device)
     out.index_add_(1, rk, exact48 * w)
@@ -73,8 +77,10 @@ def main():
     model = load_model(cfg.init, dev)
     head = nn.Linear(256, 2 + 14).to(dev)
     C = load_compose_matrix().to(dev)
-    triples = [tuple(f"data/climb2_seq_gen{g}_{s}.parquet" for s in ("games", "player", "opp"))
-               for g in cfg.gens.split(",")]
+    triples = [
+        tuple(f"data/climb2_seq_gen{g}_{s}.parquet" for s in ("games", "player", "opp"))
+        for g in cfg.gens.split(",")
+    ]
     tl, vl = make_seq_split(triples, 256, dev, val_frac=0.1, seed=0)
     stash = {}
     orig = model._readout_x
@@ -88,15 +94,18 @@ def main():
     params = list(model.parameters()) + list(head.parameters())
     opt = torch.optim.AdamW(params, lr=cfg.lr, weight_decay=1e-5)
     total = cfg.epochs * len(tl)
-    sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=cfg.lr, total_steps=total,
-                                                pct_start=0.05, final_div_factor=100)
+    sched = torch.optim.lr_scheduler.OneCycleLR(
+        opt, max_lr=cfg.lr, total_steps=total, pct_start=0.05, final_div_factor=100
+    )
 
     def struct_loss(batch):
         s = head(stash["z"])
         bomb, beats, otop = struct_targets(batch)
-        return (F.binary_cross_entropy_with_logits(s[:, 0], bomb)
-                + F.binary_cross_entropy_with_logits(s[:, 1], beats)
-                + F.cross_entropy(s[:, 2:], otop)), s
+        return (
+            F.binary_cross_entropy_with_logits(s[:, 0], bomb)
+            + F.binary_cross_entropy_with_logits(s[:, 1], beats)
+            + F.cross_entropy(s[:, 2:], otop)
+        ), s
 
     def evaluate():
         model.eval()
@@ -115,11 +124,15 @@ def main():
 
     t0 = time.time()
     r = evaluate()
-    print(f"start  v={r[0]:.4f} p={r[1]:.4f} b={r[2]:.4f} q={r[3]:.4f} ohand={r[5]:.4f} struct={r[6]:.4f}")
+    print(
+        f"start  v={r[0]:.4f} p={r[1]:.4f} b={r[2]:.4f} q={r[3]:.4f} ohand={r[5]:.4f} struct={r[6]:.4f}"
+    )
     for ep in range(1, cfg.epochs + 1):
         model.train()
         for b in tl:
-            loss, _, _ = _step(model, C, b, lam_margin=cfg.lam_margin, lam_ohand=cfg.lam_ohand)
+            loss, _, _ = _step(
+                model, C, b, lam_margin=cfg.lam_margin, lam_ohand=cfg.lam_ohand
+            )
             ls, _ = struct_loss(b)
             # control: the head still trains (on a detached trunk) so its probe loss is comparable
             if cfg.lam_struct > 0:
@@ -127,18 +140,22 @@ def main():
             else:
                 s = head(stash["z"].detach())
                 bomb, beats, otop = struct_targets(b)
-                loss = loss + (F.binary_cross_entropy_with_logits(s[:, 0], bomb)
-                               + F.binary_cross_entropy_with_logits(s[:, 1], beats)
-                               + F.cross_entropy(s[:, 2:], otop))
+                loss = loss + (
+                    F.binary_cross_entropy_with_logits(s[:, 0], bomb)
+                    + F.binary_cross_entropy_with_logits(s[:, 1], beats)
+                    + F.cross_entropy(s[:, 2:], otop)
+                )
             opt.zero_grad()
             loss.backward()
             torch.nn.utils.clip_grad_norm_(params, 0.5)
             opt.step()
             sched.step()
         r = evaluate()
-        print(f"epoch {ep} v={r[0]:.4f} p={r[1]:.4f} b={r[2]:.4f} q={r[3]:.4f} "
-              f"core={sum(r[:4]):.4f} ohand={r[5]:.4f} struct={r[6]:.4f}  ({time.time() - t0:.0f}s)",
-              flush=True)
+        print(
+            f"epoch {ep} v={r[0]:.4f} p={r[1]:.4f} b={r[2]:.4f} q={r[3]:.4f} "
+            f"core={sum(r[:4]):.4f} ohand={r[5]:.4f} struct={r[6]:.4f}  ({time.time() - t0:.0f}s)",
+            flush=True,
+        )
 
 
 if __name__ == "__main__":

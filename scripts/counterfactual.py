@@ -41,12 +41,28 @@ def make(tag: str, per_bucket: int) -> None:
         row = player.loc[(g, h)]
         mover = int(row["owner_seat"])
         assert mover == first ^ (h % 2), (g, h)  # two players strictly alternate
-        cur = {mover: row[[f"hand_{i}" for i in range(13)]].to_numpy(int),
-               1 - mover: row[[f"opp_hand_{i}" for i in range(13)]].to_numpy(int)}
-        dealt = {s: cur[s] + sum((CARDS[m] for i, m in enumerate(moves) if first ^ (i % 2) == s),
-                                 np.zeros(13, int)) for s in (0, 1)}
+        cur = {
+            mover: row[[f"hand_{i}" for i in range(13)]].to_numpy(int),
+            1 - mover: row[[f"opp_hand_{i}" for i in range(13)]].to_numpy(int),
+        }
+        dealt = {
+            s: cur[s]
+            + sum(
+                (CARDS[m] for i, m in enumerate(moves) if first ^ (i % 2) == s),
+                np.zeros(13, int),
+            )
+            for s in (0, 1)
+        }
         assert dealt[0].sum() == dealt[1].sum() == 16, (g, h, dealt)
-        print(first, *dealt[0], *dealt[1], len(moves), *moves, int(x["nat"]), int(x["choice"]))
+        print(
+            first,
+            *dealt[0],
+            *dealt[1],
+            len(moves),
+            *moves,
+            int(x["nat"]),
+            int(x["choice"]),
+        )
 
 
 def report(tag: str, pos_file: str, dump: str) -> None:
@@ -62,16 +78,32 @@ def report(tag: str, pos_file: str, dump: str) -> None:
 
     def summ(d):
         n = len(d)
-        m, se = d["diff"].mean(), d["diff"].std(ddof=1) / np.sqrt(n) if n > 1 else np.nan
-        return pd.Series(dict(n=n, natural_wins=d.nat_won.mean(), choice_wins=d.choice_won.mean(),
-                              diff=m, ci_lo=m - 1.96 * se, ci_hi=m + 1.96 * se,
-                              search_said=d["gap"].mean(),
-                              choice_only=(d["diff"] > 0).sum(), natural_only=(d["diff"] < 0).sum()))
+        m, se = (
+            d["diff"].mean(),
+            d["diff"].std(ddof=1) / np.sqrt(n) if n > 1 else np.nan,
+        )
+        return pd.Series(
+            dict(
+                n=n,
+                natural_wins=d.nat_won.mean(),
+                choice_wins=d.choice_won.mean(),
+                diff=m,
+                ci_lo=m - 1.96 * se,
+                ci_hi=m + 1.96 * se,
+                search_said=d["gap"].mean(),
+                choice_only=(d["diff"] > 0).sum(),
+                natural_only=(d["diff"] < 0).sum(),
+            )
+        )
 
-    print("diff = choice win rate - natural win rate in playouts; search_said = the search's gap\n")
+    print(
+        "diff = choice win rate - natural win rate in playouts; search_said = the search's gap\n"
+    )
     print(p.groupby("bucket").apply(summ).round(3).to_string())
     print("\nall:", summ(p).round(3).to_dict())
-    p["nat_shallow"] = np.where(p.looks_n < 20, "natural <20 looks", "natural >=20 looks")
+    p["nat_shallow"] = np.where(
+        p.looks_n < 20, "natural <20 looks", "natural >=20 looks"
+    )
     print("\n" + p.groupby("nat_shallow").apply(summ).round(3).to_string())
 
 

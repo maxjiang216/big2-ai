@@ -55,12 +55,17 @@ def features(hand: np.ndarray, moves: list, hist: int, first: int, seat: int) ->
     lead = last == 0
     own = np.array([(first + j) % 2 == seat for j in range(hist)], bool)
     opp_mv = mv[~own]
-    declined = [RANK[mv[j - 1]] for j in range(1, hist)
-                if not own[j] and mv[j] == 0 and mv[j - 1] != 0]
+    declined = [
+        RANK[mv[j - 1]]
+        for j in range(1, hist)
+        if not own[j] and mv[j] == 0 and mv[j - 1] != 0
+    ]
     f = {
         "my_cards": int(hand.sum()),
         "lead": int(lead),
-        "trick_kind": -1 if lead else int(COMBO[last] if COMBO[last] <= 5 else 6),  # 6 = straight
+        "trick_kind": -1
+        if lead
+        else int(COMBO[last] if COMBO[last] <= 5 else 6),  # 6 = straight
         "trick_rank": -1 if lead else int(RANK[last]),
         "moves_so_far": hist,
         "opp_passes": int((opp_mv == 0).sum()),
@@ -92,8 +97,15 @@ def describe(tree: DecisionTreeRegressor, names, Xte, yte, ytr_mean, label):
     def walk(node, path):
         if t.feature[node] == _tree.TREE_UNDEFINED:
             m = leaf_te == node
-            rows.append((path or "all", int(t.n_node_samples[node]), float(t.value[node][0][0]),
-                         int(m.sum()), float(yte[m].mean()) if m.any() else float("nan")))
+            rows.append(
+                (
+                    path or "all",
+                    int(t.n_node_samples[node]),
+                    float(t.value[node][0][0]),
+                    int(m.sum()),
+                    float(yte[m].mean()) if m.any() else float("nan"),
+                )
+            )
             return
         n, th = names[t.feature[node]], t.threshold[node]
         walk(t.children_left[node], path + [f"{n} <= {th:.1f}"])
@@ -101,10 +113,14 @@ def describe(tree: DecisionTreeRegressor, names, Xte, yte, ytr_mean, label):
 
     walk(0, [])
     rows.sort(key=lambda r: -abs(r[4] - ytr_mean) if label == "dv" else -r[4])
-    print(f"\n=== {label}: mean {ytr_mean:.4f} (train), test R^2 {tree.score(Xte, yte):.3f}")
+    print(
+        f"\n=== {label}: mean {ytr_mean:.4f} (train), test R^2 {tree.score(Xte, yte):.3f}"
+    )
     print(f"{'test mean':>9s} {'train mean':>10s} {'n test':>7s}  rule")
     for path, ntr, mtr, nte, mte in rows:
-        print(f"{mte:9.4f} {mtr:10.4f} {nte:7d}  {' & '.join(path) if isinstance(path, list) else path}")
+        print(
+            f"{mte:9.4f} {mtr:10.4f} {nte:7d}  {' & '.join(path) if isinstance(path, list) else path}"
+        )
 
 
 def main() -> None:
@@ -112,25 +128,55 @@ def main() -> None:
     ap.add_argument("data")
     ap.add_argument("--games", type=int, default=20000)
     ap.add_argument("--depth", type=int, default=3)
-    ap.add_argument("--min-leaf", type=float, default=0.03, help="smallest leaf, share of rows")
+    ap.add_argument(
+        "--min-leaf", type=float, default=0.03, help="smallest leaf, share of rows"
+    )
     ap.add_argument("--out", default="")
     cfg = ap.parse_args()
 
-    games = pq.read_table(f"{cfg.data}_games.parquet", columns=["game_id", "first_player", "moves"]).to_pandas()
+    games = pq.read_table(
+        f"{cfg.data}_games.parquet", columns=["game_id", "first_player", "moves"]
+    ).to_pandas()
     keep = set(games.game_id.sample(min(cfg.games, len(games)), random_state=0))
     games = games[games.game_id.isin(keep)].set_index("game_id")
 
-    st = pq.read_table(f"{cfg.data}_stats.parquet",
-                       columns=["game_id", "hist_idx", "seat", "root_nn", "root_value", "move_id", "prior"]).to_pandas()
+    st = pq.read_table(
+        f"{cfg.data}_stats.parquet",
+        columns=[
+            "game_id",
+            "hist_idx",
+            "seat",
+            "root_nn",
+            "root_value",
+            "move_id",
+            "prior",
+        ],
+    ).to_pandas()
     st = st[st.game_id.isin(keep)]
     key = ["game_id", "hist_idx", "seat"]
-    roots = st.groupby(key, sort=False).agg(root_nn=("root_nn", "first"), root_value=("root_value", "first"),
-                                            n=("move_id", "size")).reset_index()
+    roots = (
+        st.groupby(key, sort=False)
+        .agg(
+            root_nn=("root_nn", "first"),
+            root_value=("root_value", "first"),
+            n=("move_id", "size"),
+        )
+        .reset_index()
+    )
     prior = {k: dict(zip(g.move_id, g.prior)) for k, g in st.groupby(key, sort=False)}
 
     hcols = [f"hand_{r}" for r in range(13)]
-    pl = pq.read_table(f"{cfg.data}_player.parquet",
-                       columns=["game_id", "hist_idx", "owner_seat", *hcols, "visit_moves", "visit_counts"]).to_pandas()
+    pl = pq.read_table(
+        f"{cfg.data}_player.parquet",
+        columns=[
+            "game_id",
+            "hist_idx",
+            "owner_seat",
+            *hcols,
+            "visit_moves",
+            "visit_counts",
+        ],
+    ).to_pandas()
     pl = pl[pl.game_id.isin(keep)].rename(columns={"owner_seat": "seat"})
     df = roots.merge(pl, on=key, how="inner")
     df = df[df.n > 1].reset_index(drop=True)
@@ -140,29 +186,49 @@ def main() -> None:
     for r in df.itertuples(index=False):
         hand = np.array([getattr(r, c) for c in hcols], np.int64)
         g = games.loc[r.game_id]
-        feats.append(features(hand, list(g.moves), int(r.hist_idx), int(g.first_player), int(r.seat)))
+        feats.append(
+            features(
+                hand, list(g.moves), int(r.hist_idx), int(g.first_player), int(r.seat)
+            )
+        )
         vc = np.asarray(r.visit_counts, float)
         tgt = vc / vc.sum()
         pr = prior[(r.game_id, r.hist_idx, r.seat)]
         p = np.array([pr.get(int(m), 0.0) for m in r.visit_moves])
         p = np.clip(p / max(p.sum(), 1e-9), 1e-6, 1)
-        kl.append(float((tgt * (np.log(np.clip(tgt, 1e-12, 1)) - np.log(p)) * (tgt > 0)).sum()))
+        kl.append(
+            float(
+                (tgt * (np.log(np.clip(tgt, 1e-12, 1)) - np.log(p)) * (tgt > 0)).sum()
+            )
+        )
     F = pd.DataFrame(feats)
     F["legal_moves"] = df.n.values
-    y = {"dv": (df.root_value - df.root_nn).values, "adv": (df.root_value - df.root_nn).abs().values,
-         "kl": np.array(kl)}
+    y = {
+        "dv": (df.root_value - df.root_nn).values,
+        "adv": (df.root_value - df.root_nn).abs().values,
+        "kl": np.array(kl),
+    }
     test = (df.game_id.values % 5) == 0
     names = list(F.columns)
     X = F.values.astype(float)
     for label, t in y.items():
-        tree = DecisionTreeRegressor(max_depth=cfg.depth, min_samples_leaf=int(cfg.min_leaf * (~test).sum()),
-                                     random_state=0).fit(X[~test], t[~test])
+        tree = DecisionTreeRegressor(
+            max_depth=cfg.depth,
+            min_samples_leaf=int(cfg.min_leaf * (~test).sum()),
+            random_state=0,
+        ).fit(X[~test], t[~test])
         describe(tree, names, X[test], t[test], float(t[~test].mean()), label)
         imp = sorted(zip(tree.feature_importances_, names), reverse=True)[:6]
         print("  splits on: " + ", ".join(f"{n} {v:.2f}" for v, n in imp if v > 0))
     if cfg.out:
-        F.assign(**y, game_id=df.game_id.values, hist_idx=df.hist_idx.values, seat=df.seat.values,
-                 root_nn=df.root_nn.values, root_value=df.root_value.values).to_parquet(cfg.out)
+        F.assign(
+            **y,
+            game_id=df.game_id.values,
+            hist_idx=df.hist_idx.values,
+            seat=df.seat.values,
+            root_nn=df.root_nn.values,
+            root_value=df.root_value.values,
+        ).to_parquet(cfg.out)
 
 
 if __name__ == "__main__":

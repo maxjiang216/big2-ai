@@ -30,11 +30,21 @@ MOVES = json.load(open("web/az_moves.json"))["moves"]
 CARDS = np.array([m["cards"] for m in MOVES], dtype=np.int64)
 COMBO = np.array([m["combo"] for m in MOVES])
 TOTAL = np.array([m["total"] for m in MOVES])
-KIND = {"pair": [2], "triple": [3], "full_house": [4], "bomb": [5], "straight5": [6],
-        "straight6+": list(range(7, 15)), "double_straight": list(range(15, 22)),
-        "triple_straight": list(range(22, 26))}
+KIND = {
+    "pair": [2],
+    "triple": [3],
+    "full_house": [4],
+    "bomb": [5],
+    "straight5": [6],
+    "straight6+": list(range(7, 15)),
+    "double_straight": list(range(15, 22)),
+    "triple_straight": list(range(22, 26)),
+}
 NONPASS = np.arange(1, len(MOVES))
-BY_LOW = [NONPASS[(CARDS[NONPASS, r] > 0) & (CARDS[NONPASS, :r].sum(1) == 0)] for r in range(13)]
+BY_LOW = [
+    NONPASS[(CARDS[NONPASS, r] > 0) & (CARDS[NONPASS, :r].sum(1) == 0)]
+    for r in range(13)
+]
 
 
 @lru_cache(maxsize=None)
@@ -56,7 +66,9 @@ def best_partition(hand: tuple) -> tuple:
 
 
 def hand_facts(hand: np.ndarray) -> dict:
-    out = {k: [] for k in ["plays", "loose_singles", "cards_in_big", "n_distinct_moves"]}
+    out = {
+        k: [] for k in ["plays", "loose_singles", "cards_in_big", "n_distinct_moves"]
+    }
     for k in KIND:
         out[f"has_{k}"] = []
         out[f"n_{k}"] = []
@@ -87,8 +99,14 @@ def main() -> None:
     hand = d["hand"][idx].astype(np.int64)
     test = (d["gidx"][idx] % 5) == 0
     H = hand_facts(hand)
-    inp = np.concatenate([enc(hand, False), enc(d["oppmax"][idx].astype(np.int64), True),
-                          np.stack([d["osz"][idx], d["usz"][idx]], 1)], 1)
+    inp = np.concatenate(
+        [
+            enc(hand, False),
+            enc(d["oppmax"][idx].astype(np.int64), True),
+            np.stack([d["osz"][idx], d["usz"][idx]], 1),
+        ],
+        1,
+    )
     z = d["z"][idx].astype(np.float32)
     raw = hand.astype(float)
 
@@ -96,31 +114,55 @@ def main() -> None:
     for k, y in H.items():
         if y.std() < 1e-9:
             continue
-        gb = HistGradientBoostingRegressor(max_iter=300, random_state=0).fit(raw[~test], y[~test])
+        gb = HistGradientBoostingRegressor(max_iter=300, random_state=0).fit(
+            raw[~test], y[~test]
+        )
         ceil = r2_score(y[test], gb.predict(raw[test]))
-        print(f"{k:24s} {y.mean():6.2f} {ceil:8.3f} {r2(inp[~test], y[~test], inp[test], y[test]):7.3f} "
-              f"{r2(z[~test], y[~test], z[test], y[test]):7.3f}")
+        print(
+            f"{k:24s} {y.mean():6.2f} {ceil:8.3f} {r2(inp[~test], y[~test], inp[test], y[test]):7.3f} "
+            f"{r2(z[~test], y[~test], z[test], y[test]):7.3f}"
+        )
 
     # Value error vs hand facts (+ the earlier public concepts), owner-to-move rows.
     C = build_concepts(d, idx)
     resid = C["value_t"] - d["v"][idx]
-    public = [k for k in C if not k.startswith("opp_") or k in (
-        "opp_passes", "opp_declined_single_max", "opp_declined_single_n", "opp_leads", "opp_last_lead_rank")]
+    public = [
+        k
+        for k in C
+        if not k.startswith("opp_")
+        or k
+        in (
+            "opp_passes",
+            "opp_declined_single_max",
+            "opp_declined_single_n",
+            "opp_leads",
+            "opp_last_lead_rank",
+        )
+    ]
     public = [k for k in public if k not in ("value_t", "margin_t", "plays_diff")]
-    sets = {"earlier public concepts": [C[k] for k in public],
-            "hand facts only": list(H.values()),
-            "both": [C[k] for k in public] + list(H.values()),
-            "raw hand counts + sizes": [*raw.T, C["usz"], C["osz"]]}
-    print("\nvalue error (result - v) explained, held-out R^2 (0 = nothing systematic missed):")
+    sets = {
+        "earlier public concepts": [C[k] for k in public],
+        "hand facts only": list(H.values()),
+        "both": [C[k] for k in public] + list(H.values()),
+        "raw hand counts + sizes": [*raw.T, C["usz"], C["osz"]],
+    }
+    print(
+        "\nvalue error (result - v) explained, held-out R^2 (0 = nothing systematic missed):"
+    )
     for lab, cols in sets.items():
         X = np.stack(cols, 1)
-        m = HistGradientBoostingRegressor(max_iter=300, learning_rate=0.05, random_state=0).fit(
-            X[~test], resid[~test])
+        m = HistGradientBoostingRegressor(
+            max_iter=300, learning_rate=0.05, random_state=0
+        ).fit(X[~test], resid[~test])
         print(f"  {lab:28s} {r2_score(resid[test], m.predict(X[test])):+.4f}")
     # A positive control: the same error explained by the opponent's real hand counts.
     X = np.concatenate([d["opp_true"][idx].astype(float), raw], 1)
-    m = HistGradientBoostingRegressor(max_iter=300, learning_rate=0.05, random_state=0).fit(X[~test], resid[~test])
-    print(f"  {'control: + opponent real hand':28s} {r2_score(resid[test], m.predict(X[test])):+.4f}")
+    m = HistGradientBoostingRegressor(
+        max_iter=300, learning_rate=0.05, random_state=0
+    ).fit(X[~test], resid[~test])
+    print(
+        f"  {'control: + opponent real hand':28s} {r2_score(resid[test], m.predict(X[test])):+.4f}"
+    )
 
 
 if __name__ == "__main__":

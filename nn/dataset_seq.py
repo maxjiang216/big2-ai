@@ -79,6 +79,7 @@ def _ragged_np(col) -> tuple[np.ndarray, np.ndarray]:
     flat = col.values.to_numpy().astype(np.int64)
     return flat, off
 
+
 # Both players' points in a game played on its own (kSingleGamePts in series.h).
 SINGLE_GAME_PTS = 49
 

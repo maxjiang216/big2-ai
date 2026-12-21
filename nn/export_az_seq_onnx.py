@@ -84,9 +84,9 @@ def main() -> None:
     assert all(
         "margin_head" in k or "opp_hand_head" in k for k in missing
     ), f"unexpected missing keys: {missing}"
-    assert not any("opp_hand_head" in k for k in missing), (
-        "this model has no trained opp_hand head; the exported opp_hand would be noise"
-    )
+    assert not any(
+        "opp_hand_head" in k for k in missing
+    ), "this model has no trained opp_hand head; the exported opp_hand would be noise"
     model.eval()
     wrapper = OnnxWrapper(model).eval()
 

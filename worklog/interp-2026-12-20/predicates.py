@@ -9,9 +9,9 @@ import numpy as np
 
 _MOVES = json.load(open("/home/max/projects/big2-ai-d2/web/az_moves.json"))["moves"]
 
-PLAIN_STRAIGHT = set(range(6, 15))     # combos 6..14: plain straights of length 5..13
-PAIR_RUN = set(range(15, 22))          # consecutive pairs
-TRIPLE_RUN = set(range(22, 26))        # consecutive triples
+PLAIN_STRAIGHT = set(range(6, 15))  # combos 6..14: plain straights of length 5..13
+PAIR_RUN = set(range(15, 22))  # consecutive pairs
+TRIPLE_RUN = set(range(22, 26))  # consecutive triples
 
 
 # ----------------------------------------------------------------- helpers
@@ -107,8 +107,12 @@ def feature_132(pos):
     if high > 2:
         return 0.0
     h = _hist(pos)
-    ace_trick = any(_mv(h[i]["move"])["combo"] == 1 and _top_idx(h[i]["move"]) >= 11
-                    and h[i + 1]["move"] == 0 for i in range(len(h) - 1))
+    ace_trick = any(
+        _mv(h[i]["move"])["combo"] == 1
+        and _top_idx(h[i]["move"]) >= 11
+        and h[i + 1]["move"] == 0
+        for i in range(len(h) - 1)
+    )
     s = (L - 4) * 0.8 + (1.0 if ace_trick else 0.0)
     if pos["unseen"][11] <= 1:
         s += 0.5
@@ -145,7 +149,8 @@ def _first_multi_trick(pos):
 
 def feature_145(pos):
     """The hand opened with a multi-card trick (pair-run / triple / full house) that spent my low cards;
-    I now hold a high run reaching K/A (e.g. 9-10-J-Q-K-A) and few 4-6s; usually facing a low single."""
+    I now hold a high run reaching K/A (e.g. 9-10-J-Q-K-A) and few 4-6s; usually facing a low single.
+    """
     if not _first_multi_trick(pos):
         return 0.0
     hand = pos["hand"]
@@ -159,8 +164,13 @@ def feature_145(pos):
         return 0.0
     s = 0.5 + (high_run - 2) * 0.5
     last = _last(pos)
-    if pos["me_to_move"] and last is not None and not last["by_me"] and _mv(last["move"])["combo"] == 1 \
-            and _top_idx(last["move"]) <= 4:
+    if (
+        pos["me_to_move"]
+        and last is not None
+        and not last["by_me"]
+        and _mv(last["move"])["combo"] == 1
+        and _top_idx(last["move"]) <= 4
+    ):
         s += 1.0
     return float(min(s, 3.5))
 
@@ -185,11 +195,15 @@ def feature_355(pos):
 
 def feature_371(pos):
     """Sevens are used up: a 4+ card combo containing two 7s was played (6677(88) pair-run, full house
-    with 7s), I hold no 7, and at most two 7s and two 8s remain unseen; trick usually open."""
+    with 7s), I hold no 7, and at most two 7s and two 8s remain unseen; trick usually open.
+    """
     hand, un = pos["hand"], pos["unseen"]
     if hand[4] > 0 or un[4] > 2 or un[5] > 2:
         return 0.0
-    seven_combo = any(_mv(e["move"])["total"] >= 4 and _mv(e["move"])["cards"][4] >= 2 for e in _hist(pos))
+    seven_combo = any(
+        _mv(e["move"])["total"] >= 4 and _mv(e["move"])["cards"][4] >= 2
+        for e in _hist(pos)
+    )
     if not seven_combo:
         return 0.0
     s = 1.5 + (2 - un[4]) * 0.3
@@ -222,7 +236,8 @@ def feature_447(pos):
 
 def feature_573(pos):
     """A 5+ low straight from 3/4 while the opponent is short (<=7, strongest 1-4) and most low
-    cards (3..7) are already gone from the unseen pool; strongest when I lead with a small hand."""
+    cards (3..7) are already gone from the unseen pool; strongest when I lead with a small hand.
+    """
     hand, un = pos["hand"], pos["unseen"]
     L = _low_run(hand)
     if L < 5 or pos["opp_size"] > 7:
@@ -261,14 +276,20 @@ def feature_723(pos):
         return 0.0
     s = 1.0 + (L - 5) * 0.4
     last = _last(pos)
-    if last is not None and last["by_me"] and _mv(last["move"])["combo"] == 1 and _top_idx(last["move"]) >= 11:
+    if (
+        last is not None
+        and last["by_me"]
+        and _mv(last["move"])["combo"] == 1
+        and _top_idx(last["move"]) >= 11
+    ):
         s += 1.5
     return float(min(s, 4.0))
 
 
 def feature_761(pos):
     """Facing a combo (trick not open) after a singles war (>=4 singles), holding the 7..J middle
-    (7, 9, 10, J present) with at most one K/A: a straight-heavy hand that can't answer well."""
+    (7, 9, 10, J present) with at most one K/A: a straight-heavy hand that can't answer well.
+    """
     if _trick_open(pos):
         return 0.0
     hand = pos["hand"]
@@ -281,7 +302,11 @@ def feature_761(pos):
         return 0.0
     s = 1.0 + min(ns, 12) * 0.1
     last = _last(pos)
-    if last is not None and _mv(last["move"])["combo"] == 2 and _top_idx(last["move"]) <= 2:
+    if (
+        last is not None
+        and _mv(last["move"])["combo"] == 2
+        and _top_idx(last["move"]) <= 2
+    ):
         s += 1.0
     return float(min(s, 3.5))
 
@@ -310,8 +335,15 @@ def feature_967(pos):
     fought = False
     for i in range(len(h) - 1):
         a, b = _mv(h[i]["move"]), _mv(h[i + 1]["move"])
-        if a["total"] >= 4 and b["total"] == a["total"] and h[i]["by_me"] != h[i + 1]["by_me"] \
-                and (a["combo"] == b["combo"] or (a["combo"] in PLAIN_STRAIGHT and b["combo"] in PLAIN_STRAIGHT)):
+        if (
+            a["total"] >= 4
+            and b["total"] == a["total"]
+            and h[i]["by_me"] != h[i + 1]["by_me"]
+            and (
+                a["combo"] == b["combo"]
+                or (a["combo"] in PLAIN_STRAIGHT and b["combo"] in PLAIN_STRAIGHT)
+            )
+        ):
             fought = True
             break
     if not fought:
@@ -324,5 +356,8 @@ def feature_967(pos):
     return float(min(s, 3.2))
 
 
-ALL = {int(k.split("_")[1]): v for k, v in dict(globals()).items()
-       if k.startswith("feature_") and callable(v)}
+ALL = {
+    int(k.split("_")[1]): v
+    for k, v in dict(globals()).items()
+    if k.startswith("feature_") and callable(v)
+}

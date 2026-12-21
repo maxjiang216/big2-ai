@@ -53,17 +53,29 @@ def main() -> None:
     cfg = ap.parse_args()
     torch.set_num_threads(4)
 
-    data = SeqData([tuple(f"{cfg.data}_{x}.parquet" for x in ("games", "player", "opp"))])
+    data = SeqData(
+        [tuple(f"{cfg.data}_{x}.parquet" for x in ("games", "player", "opp"))]
+    )
     import pyarrow.parquet as pq
-    gid = pq.read_table(f"{cfg.data}_games.parquet", columns=["game_id"]).column(0).to_numpy()
+
+    gid = (
+        pq.read_table(f"{cfg.data}_games.parquet", columns=["game_id"])
+        .column(0)
+        .to_numpy()
+    )
     keep_g = np.zeros(data.G, bool)
-    keep_g[np.random.default_rng(0).choice(data.G, min(cfg.games, data.G), replace=False)] = True
+    keep_g[
+        np.random.default_rng(0).choice(data.G, min(cfg.games, data.G), replace=False)
+    ] = True
 
     p_net, target = predict(data, torch.jit.load(cfg.model, map_location="cpu").eval())
     o, p = data.o, data.p
 
     # The opponent's own decision at the same moment: player row with the other seat.
-    key_p = {(int(g), int(h), int(s)): i for i, (g, h, s) in enumerate(zip(p["grow"], p["hist"], p["owner"]))}
+    key_p = {
+        (int(g), int(h), int(s)): i
+        for i, (g, h, s) in enumerate(zip(p["grow"], p["hist"], p["owner"]))
+    }
     slot_pass = HEAD[0]
     slot_bomb = np.zeros(p_net.shape[1], bool)
     slot_bomb[HEAD[COMBO == 5]] = True
@@ -72,8 +84,19 @@ def main() -> None:
         slot_rank[m["oppHead"]] = m["rank"] - 3
 
     expo = cfg.tau / cfg.play_tau
-    rows, feats, ys = [], [], {"d_pass": [], "d_bomb": [], "d_rank": [], "kl": [], "ll_played": []}
-    extra = {"p_pass": [], "q_pass": [], "played_pass": [], "p_bomb": [], "q_bomb": [], "played_bomb": []}
+    rows, feats, ys = (
+        [],
+        [],
+        {"d_pass": [], "d_bomb": [], "d_rank": [], "kl": [], "ll_played": []},
+    )
+    extra = {
+        "p_pass": [],
+        "q_pass": [],
+        "played_pass": [],
+        "p_bomb": [],
+        "q_bomb": [],
+        "played_bomb": [],
+    }
     tokens = data.tokens.numpy()
     first = data.first_player.numpy()
     for i in range(len(o["grow"])):
@@ -86,8 +109,8 @@ def main() -> None:
         q = np.zeros(p_net.shape[1])
         vm = []
         if j is not None:
-            vm = p["vm_flat"][p["vm_off"][j]:p["vm_off"][j + 1]]
-            vc = p["vc_flat"][p["vm_off"][j]:p["vm_off"][j + 1]].astype(float)
+            vm = p["vm_flat"][p["vm_off"][j] : p["vm_off"][j + 1]]
+            vc = p["vc_flat"][p["vm_off"][j] : p["vm_off"][j + 1]].astype(float)
         if len(vm) >= 2:
             q_mv = (vc / vc.max()) ** expo
             q_mv /= q_mv.sum()
@@ -97,20 +120,28 @@ def main() -> None:
         if int((pn_mask := p_net[i] > 0).sum()) < 2:
             continue  # observer knew the move: nothing to guess
         pn = p_net[i].astype(float)
-        if q[pn <= 0].sum() > 1e-6:  # truth outside the observer's legal set: data mismatch
+        if (
+            q[pn <= 0].sum() > 1e-6
+        ):  # truth outside the observer's legal set: data mismatch
             continue
         nz = q > 0
-        ys["kl"].append(float((q[nz] * (np.log(q[nz]) - np.log(np.maximum(pn[nz], 1e-9)))).sum()))
+        ys["kl"].append(
+            float((q[nz] * (np.log(q[nz]) - np.log(np.maximum(pn[nz], 1e-9)))).sum())
+        )
         ys["d_pass"].append(q[slot_pass] - pn[slot_pass])
-        extra["p_pass"].append(pn[slot_pass]); extra["q_pass"].append(q[slot_pass])
+        extra["p_pass"].append(pn[slot_pass])
+        extra["q_pass"].append(q[slot_pass])
         extra["played_pass"].append(float(target[i] == slot_pass))
-        extra["p_bomb"].append(pn[slot_bomb].sum()); extra["q_bomb"].append(q[slot_bomb].sum())
+        extra["p_bomb"].append(pn[slot_bomb].sum())
+        extra["q_bomb"].append(q[slot_bomb].sum())
         extra["played_bomb"].append(float(slot_bomb[target[i]]))
         ys["d_bomb"].append(q[slot_bomb].sum() - pn[slot_bomb].sum())
         nr = ~np.isnan(slot_rank)
         qa, pa = q[nr].sum(), pn[nr].sum()
         if qa > 1e-6 and pa > 1e-6:
-            ys["d_rank"].append((q[nr] * slot_rank[nr]).sum() / qa - (pn[nr] * slot_rank[nr]).sum() / pa)
+            ys["d_rank"].append(
+                (q[nr] * slot_rank[nr]).sum() / qa - (pn[nr] * slot_rank[nr]).sum() / pa
+            )
         else:
             ys["d_rank"].append(np.nan)
         ys["ll_played"].append(np.log(max(q[target[i]], 1e-9)))
@@ -122,12 +153,19 @@ def main() -> None:
         feats.append(f)
         rows.append((gid[g], h, s))
     F = pd.DataFrame(feats)
-    print(f"opponent turns: {len(F):,} (observer saw 2+ possible moves) from {keep_g.sum():,} games")
+    print(
+        f"opponent turns: {len(F):,} (observer saw 2+ possible moves) from {keep_g.sum():,} games"
+    )
     ll = np.array(ys.pop("ll_played"))
-    print(f"check: played move's mean log-prob under the reconstructed truth {ll.mean():.3f} "
-          f"(near 0 = sharp; -inf would mean the reconstruction is wrong)")
+    print(
+        f"check: played move's mean log-prob under the reconstructed truth {ll.mean():.3f} "
+        f"(near 0 = sharp; -inf would mean the reconstruction is wrong)"
+    )
     test = (np.array([r[0] for r in rows]) % 5) == 0
-    hidden = ["opp_moves", "forced"]  # not public: a calibrated net need not be unbiased within them
+    hidden = [
+        "opp_moves",
+        "forced",
+    ]  # not public: a calibrated net need not be unbiased within them
     names = [c for c in F.columns if c not in hidden]
     X = F[names].values.astype(float)
     print(f"forced opponent moves: {F.forced.mean():.1%} of turns")
@@ -135,17 +173,29 @@ def main() -> None:
         t = np.asarray(t, float)
         ok = ~np.isnan(t)
         print(f"\n[{label}] overall mean {t[ok].mean():+.4f}")
-        tree = DecisionTreeRegressor(max_depth=cfg.depth,
-                                     min_samples_leaf=int(cfg.min_leaf * (ok & ~test).sum()),
-                                     random_state=0).fit(X[ok & ~test], t[ok & ~test])
-        describe(tree, names, X[ok & test], t[ok & test], float(t[ok & ~test].mean()),
-                 "dv" if label != "kl" else "kl")
+        tree = DecisionTreeRegressor(
+            max_depth=cfg.depth,
+            min_samples_leaf=int(cfg.min_leaf * (ok & ~test).sum()),
+            random_state=0,
+        ).fit(X[ok & ~test], t[ok & ~test])
+        describe(
+            tree,
+            names,
+            X[ok & test],
+            t[ok & test],
+            float(t[ok & ~test].mean()),
+            "dv" if label != "kl" else "kl",
+        )
         imp = sorted(zip(tree.feature_importances_, names), reverse=True)[:6]
         print("  splits on: " + ", ".join(f"{n} {v:.2f}" for v, n in imp if v > 0))
     if cfg.out:
-        F.assign(**{k: np.asarray(v, float) for k, v in ys.items()}, **{k: np.asarray(v, float) for k, v in extra.items()},
-                 game_id=[r[0] for r in rows], hist_idx=[r[1] for r in rows],
-                 seat=[r[2] for r in rows]).to_parquet(cfg.out)
+        F.assign(
+            **{k: np.asarray(v, float) for k, v in ys.items()},
+            **{k: np.asarray(v, float) for k, v in extra.items()},
+            game_id=[r[0] for r in rows],
+            hist_idx=[r[1] for r in rows],
+            seat=[r[2] for r in rows],
+        ).to_parquet(cfg.out)
 
 
 if __name__ == "__main__":

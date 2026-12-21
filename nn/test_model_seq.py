@@ -122,7 +122,9 @@ def test_group(net):
         tlens[0] = 0
         prefix, path, own = _rand_tokens(G, P), _rand_tokens(G, T), _rand_tokens(G, K)
         after = torch.full((G, K), -1).long()
-        for g in range(G):  # the last g % 4 places are passes after one of the first moves
+        for g in range(
+            G
+        ):  # the last g % 4 places are passes after one of the first moves
             for j in range(g % 4):
                 own[g, K - 1 - j], after[g, K - 1 - j] = 0, 2 * j
         pick = torch.from_numpy(RNG.permutation(G * K)[:40]).long()
@@ -136,7 +138,10 @@ def test_group(net):
                 mine.insert(0, own[g, after[g, k]][None])
             line = torch.cat([prefix[g, : plens[g]], path[g, : tlens[g]], *mine])
             v, pol, beh, qa = _full_readout(
-                net, line[None], torch.tensor([len(line)]), [s[n : n + 1] for s in sides]
+                net,
+                line[None],
+                torch.tensor([len(line)]),
+                [s[n : n + 1] for s in sides],
             )
             want.append(torch.cat([v.view(1, 1), pol] if n < n_ours else [beh, qa], 1))
         kv, _ = net.encode_prefix(prefix, plens)

@@ -95,22 +95,37 @@ def train(cfg):
         xh, c = sae(zn[te])
         ev = 1 - ((xh - zn[te]) ** 2).sum() / ((zn[te] - zn[te].mean(0)) ** 2).sum()
         freq = (c > 0).float().mean(0)
-    print(f"held-out explained variance {ev.item():.3f}; dead (never fires on test) "
-          f"{int((freq == 0).sum())}/{cfg.width}; median freq {freq.median().item():.4f}")
-    torch.save({"sd": sae.state_dict(), "mu": mu, "sd_scale": sd, "width": cfg.width, "k": cfg.k},
-               f"{OUT}/sae.pt")
+    print(
+        f"held-out explained variance {ev.item():.3f}; dead (never fires on test) "
+        f"{int((freq == 0).sum())}/{cfg.width}; median freq {freq.median().item():.4f}"
+    )
+    torch.save(
+        {
+            "sd": sae.state_dict(),
+            "mu": mu,
+            "sd_scale": sd,
+            "width": cfg.width,
+            "k": cfg.k,
+        },
+        f"{OUT}/sae.pt",
+    )
     # Fidelity: value head on reconstructed z
     from nn.interp.collect import load_model
+
     model = load_model(cfg.model, dev)
     with torch.no_grad():
-        zr = (xh * sd.to(dev) + mu.to(dev))
+        zr = xh * sd.to(dev) + mu.to(dev)
         v0 = model.value_head(z[~tr].to(dev))
         v1 = model.value_head(zr)
         t = torch.from_numpy(d["value_t"])[~tr].to(dev)
         side = torch.from_numpy(d["side"])[~tr].to(dev) == 1
-        bce = lambda v: torch.nn.functional.binary_cross_entropy(v[side].clamp(1e-6, 1 - 1e-6), t[side]).item()
-        print(f"value BCE (player rows): original z {bce(v0):.4f}, SAE reconstruction {bce(v1):.4f}, "
-              f"mean |dv| {(v1 - v0).abs().mean().item():.4f}")
+        bce = lambda v: torch.nn.functional.binary_cross_entropy(
+            v[side].clamp(1e-6, 1 - 1e-6), t[side]
+        ).item()
+        print(
+            f"value BCE (player rows): original z {bce(v0):.4f}, SAE reconstruction {bce(v1):.4f}, "
+            f"mean |dv| {(v1 - v0).abs().mean().item():.4f}"
+        )
 
 
 def codes(d, dev="cpu"):
@@ -121,7 +136,11 @@ def codes(d, dev="cpu"):
     out = []
     with torch.no_grad():
         for s in range(0, len(z), 65536):
-            out.append(sae.code((z[s:s + 65536] - ck["mu"]) / ck["sd_scale"]).numpy().astype(np.float16))
+            out.append(
+                sae.code((z[s : s + 65536] - ck["mu"]) / ck["sd_scale"])
+                .numpy()
+                .astype(np.float16)
+            )
     return np.concatenate(out), sae
 
 
@@ -135,16 +154,24 @@ def position_text(d, i) -> str:
         who = "me " if ((hist - j) % 2) == (1 - side) else "opp"
         seq.append(f"{who}: {move_text(m)}")
     to_move = "me" if side == 1 else "opp"
-    lines.append(f"to move: {to_move} | my cards ({int(d['usz'][i])}): {hand_text(d['hand'][i])}")
-    lines.append(f"opp holds {int(d['osz'][i])} cards; unseen cards (opp's are among these): "
-                 f"{hand_text(d['oppmax'][i])}")
+    lines.append(
+        f"to move: {to_move} | my cards ({int(d['usz'][i])}): {hand_text(d['hand'][i])}"
+    )
+    lines.append(
+        f"opp holds {int(d['osz'][i])} cards; unseen cards (opp's are among these): "
+        f"{hand_text(d['oppmax'][i])}"
+    )
     lines.append("history: " + (" | ".join(seq) if seq else "(start of hand)"))
     lead = hist == 0 or tok[-1] == 0
-    lines.append(f"trick: {'open (to-mover leads)' if lead else 'must beat ' + move_text(tok[-1])}")
+    lines.append(
+        f"trick: {'open (to-mover leads)' if lead else 'must beat ' + move_text(tok[-1])}"
+    )
     # The value head only trains on owner-to-move rows: elsewhere its output is meaningless.
     if side == 1:
-        lines.append(f"net: my win chance {d['v'][i]:.2f}, net's favourite move "
-                     f"{move_text(int(d['ptop'][i]))} ({d['ptop_p'][i]:.0%})")
+        lines.append(
+            f"net: my win chance {d['v'][i]:.2f}, net's favourite move "
+            f"{move_text(int(d['ptop'][i]))} ({d['ptop_p'][i]:.0%})"
+        )
     return "\n".join(lines)
 
 
@@ -154,11 +181,16 @@ def pos_dict(d, i) -> dict:
     tok = [int(m) for m in d["tokens"][i][:hist]]
     return {
         "me_to_move": side == 1,
-        "hand": [int(x) for x in d["hand"][i]],  # counts by rank, index 0 = '3' .. 12 = '2'
+        "hand": [
+            int(x) for x in d["hand"][i]
+        ],  # counts by rank, index 0 = '3' .. 12 = '2'
         "unseen": [int(x) for x in d["oppmax"][i]],
         "my_size": int(d["usz"][i]),
         "opp_size": int(d["osz"][i]),
-        "history": [{"by_me": ((hist - j) % 2) == (1 - side), "move": m} for j, m in enumerate(tok)],
+        "history": [
+            {"by_me": ((hist - j) % 2) == (1 - side), "move": m}
+            for j, m in enumerate(tok)
+        ],
         "net_win_chance": float(d["v"][i]),
     }
 
@@ -194,15 +226,24 @@ def dossiers(cfg):
         mid = rng.choice(idx_tr, min(6, len(idx_tr)), replace=False)
         quiet = rng.choice(np.where(tr & (act == 0))[0], 8, replace=False)
         txt = [f"# Feature {f}\nfires on {freq[f]:.1%} of positions.\n"]
-        for lab, ids in (("STRONGEST activations", top), ("TYPICAL activations", mid),
-                         ("NOT active (activation 0)", quiet)):
+        for lab, ids in (
+            ("STRONGEST activations", top),
+            ("TYPICAL activations", mid),
+            ("NOT active (activation 0)", quiet),
+        ):
             txt.append(f"\n## {lab}\n")
             for i in ids:
                 txt.append(f"\n[activation {act[i]:.2f}]\n{position_text(d, i)}\n")
         with open(f"{OUT}/dossiers/feature_{f}.txt", "w") as fh:
             fh.write("".join(txt))
-        meta[int(f)] = {"freq": float(freq[f]), "best_concept": bestn[f], "best_corr": float(best[f])}
-        print(f"feature {f}: freq {freq[f]:.3f}, best concept {bestn[f]} |r|={best[f]:.2f}")
+        meta[int(f)] = {
+            "freq": float(freq[f]),
+            "best_concept": bestn[f],
+            "best_corr": float(best[f]),
+        }
+        print(
+            f"feature {f}: freq {freq[f]:.3f}, best concept {bestn[f]} |r|={best[f]:.2f}"
+        )
     json.dump(meta, open(f"{OUT}/dossiers/meta.json", "w"), indent=1)
 
 
@@ -227,13 +268,19 @@ def score(cfg):
         a = c[te, f].astype(np.float32)
         r = float(np.corrcoef(p, a)[0, 1]) if p.std() > 0 else 0.0
         fire = a > 0
-        res[f] = {"corr": r, "pred_rate": float((p > 0).mean()), "fire_rate": float(fire.mean()),
-                  "precision": float(fire[p > 0].mean()) if (p > 0).any() else 0.0,
-                  "recall": float((p > 0)[fire].mean()) if fire.any() else 0.0,
-                  **meta.get(str(f), {})}
-        print(f"feature {f}: predicate r={r:.3f} precision {res[f]['precision']:.2f} "
-              f"recall {res[f]['recall']:.2f} | best hand-written concept "
-              f"{meta.get(str(f), {}).get('best_concept')} |r|={meta.get(str(f), {}).get('best_corr', 0):.2f}")
+        res[f] = {
+            "corr": r,
+            "pred_rate": float((p > 0).mean()),
+            "fire_rate": float(fire.mean()),
+            "precision": float(fire[p > 0].mean()) if (p > 0).any() else 0.0,
+            "recall": float((p > 0)[fire].mean()) if fire.any() else 0.0,
+            **meta.get(str(f), {}),
+        }
+        print(
+            f"feature {f}: predicate r={r:.3f} precision {res[f]['precision']:.2f} "
+            f"recall {res[f]['recall']:.2f} | best hand-written concept "
+            f"{meta.get(str(f), {}).get('best_concept')} |r|={meta.get(str(f), {}).get('best_corr', 0):.2f}"
+        )
     json.dump(res, open(f"{OUT}/autointerp_scores.json", "w"), indent=1)
 
 
