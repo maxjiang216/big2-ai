@@ -126,6 +126,16 @@ struct SearchConfig {
   // n = the move's second-phase looks, T = theirs in all. A paused move that is picked
   // has its unchecked replies looked at first. No priors. 0: off.
   float ucb_c = 0.0f;
+  // broad: second phase picks the root move whose next look could most change the move
+  // choice, paused moves included: reach * s * exp(-gap / (reach * s)). reach = product
+  // of the opponent's reply probabilities down to where the next look would be asked;
+  // gap = the leader's value minus the move's (for the leader: minus the runner-up's);
+  // s = flip_spread, how far one look can move a leaf's value. Overrides ucb_c. 0: off.
+  float flip_spread = 0.0f;
+  // flip_spread: at opponent nodes pick a class of replies first (trick type x rank band
+  // 3-7 / 8-J / Q-2) by mass / (looks + 1), then a reply inside it; reach counts the
+  // class's whole mass. 0: per reply.
+  int flip_group = 0;
   int reply_group = 8;  // broad: most replies asked for together below the first phase
   // Proven wins (prove_forced_win) at every node of ours: how many moves the
   // opponent could answer a proven line may contain. 0: only unbeatable moves.
@@ -287,6 +297,11 @@ private:
   bool finished(const Edge &e) const;  // every reply to this root move is checked
   void unmerge(Node *n);
   Edge *select_ucb(bool finished_only);
+  Edge *select_flip();             // flip_spread; null: no move has anything to ask
+  double next_reach(const Edge &top);  // flip_spread: reach of the next look below top
+  // Second-phase reply to follow among `es`; `w` gets its weight in reach (its prior,
+  // or with flip_group its class's mass). Null if `es` is empty.
+  Edge *pick_reply(const std::vector<Edge *> &es, double &w) const;
   // First-phase step: the root move to look at next, or null when all are finished
   // or paused. `reply` is the edge index below it, or -1 to look at the move itself.
   // `bar`, if given, gets the value of the best finished move (-1: none yet).
@@ -297,7 +312,8 @@ private:
   void ask(Edge &e, std::vector<EvalFeatures> &out);
   void step_into(const Edge &e);
   void step_back();  // undoes step_into()
-  void ask_broad(std::vector<EvalFeatures> &out);  // one second-phase step
+  // One second-phase step, below `top` (null: select_contender()).
+  void ask_broad(std::vector<EvalFeatures> &out, Edge *top = nullptr);
   // line_cut: everything that can be asked now, for all lines at once.
   void ask_lines(std::vector<EvalFeatures> &out);
   void walk_lines(double weight, double cut, std::vector<EvalFeatures> &out);

@@ -565,6 +565,112 @@ Edge *Search::select_contender() {
   });
 }
 
+static std::vector<Edge *> likely_edges(Node *n, float skip);
+
+// Mirrors where the next look below `top` would be asked: for a paused move its
+// likeliest unchecked reply, otherwise ask_broad()'s path. 0: nothing to ask there.
+double Search::next_reach(const Edge &top) {
+  Node *n = top.child;
+  if (!finished(top)) {
+    const int r = reply_bound(n).next_reply;
+    return r >= 0 ? (double)n->edges[r].prior : 0.0;
+  }
+  double w = 1.0;
+  for (;;) {
+    if (n->terminal || !n->expanded) return 0.0;
+    Edge *next = nullptr;
+    if (n->st.side == kUs) {
+      if (!n->opened)
+        for (Edge *e : likely_edges(n, cfg_.skip_moves))
+          if (!e->child || !e->child->expanded) return w;
+      for (Edge &e : n->edges)
+        if (e.child && e.child->expanded && (!next || e.child->value > next->child->value))
+          next = &e;
+    } else {
+      auto es = likely_edges(n, cfg_.skip_replies);
+      es.erase(std::remove_if(es.begin(), es.end(), [&](const Edge *e) {  // value is known
+                 return MOVE_TO_CARDS[e->move_id][13] == n->st.opp_size; }), es.end());
+      double m = 0.0;
+      next = pick_reply(es, m);
+      if (next) w *= m;
+      if (next && (!next->child || !next->child->expanded)) return w;
+    }
+    if (!next) return 0.0;
+    n = next->child;
+  }
+}
+
+Edge *Search::pick_reply(const std::vector<Edge *> &es, double &w) const {
+  auto by_looks = [](const std::vector<Edge *> &v) {
+    Edge *next = nullptr;
+    double best = -1.0;
+    for (Edge *e : v)
+      if (const double q = (double)e->prior / (double)(edge_n(*e) + 1); q > best) {
+        best = q;
+        next = e;
+      }
+    return next;
+  };
+  if (!cfg_.flip_group) {
+    Edge *next = by_looks(es);
+    w = next ? (double)next->prior : 0.0;
+    return next;
+  }
+  auto key = [](int move_id) {
+    const Move m(move_id);
+    const int band = m.rank <= 4 ? 0 : m.rank <= 8 ? 1 : 2;  // 3-7, 8-J, Q-2
+    return static_cast<int>(m.combination) * 4 + band;
+  };
+  std::vector<std::pair<int, std::vector<Edge *>>> groups;
+  for (Edge *e : es) {
+    const int k = key(e->move_id);
+    auto it = std::find_if(groups.begin(), groups.end(), [k](auto &g) { return g.first == k; });
+    if (it == groups.end()) { groups.push_back({k, {}}); it = groups.end() - 1; }
+    it->second.push_back(e);
+  }
+  const std::vector<Edge *> *pick = nullptr;
+  double best = -1.0, mass_pick = 0.0;
+  for (auto &[k, g] : groups) {
+    double mass = 0.0;
+    long looks = 0;
+    for (Edge *e : g) { mass += e->prior; looks += edge_n(*e); }
+    if (const double q = mass / (double)(looks + 1); q > best) {
+      best = q;
+      pick = &g;
+      mass_pick = mass;
+    }
+  }
+  w = mass_pick;
+  return pick ? by_looks(*pick) : nullptr;
+}
+
+Edge *Search::select_flip() {
+  contender_looks_.resize(root_->edges.size());  // zeros, the first time
+  float v1 = -1.0f, v2 = -1.0f;  // best and second-best root values, finished or not
+  for (const Edge &e : root_->edges) {
+    if (!e.child || !e.child->expanded) continue;
+    const float v = e.child->value;
+    if (v > v1) { v2 = v1; v1 = v; } else if (v > v2) v2 = v;
+  }
+  if (v2 < 0.0f) return nullptr;
+  const double s = cfg_.flip_spread;
+  Edge *pick = nullptr;
+  double best = 0.0;
+  bool leader_seen = false;
+  for (Edge &e : root_->edges) {
+    if (!e.child || !e.child->expanded || e.child->terminal) continue;
+    const float v = e.child->value;
+    const bool leader = !leader_seen && v == v1;
+    if (leader) leader_seen = true;
+    const double gap = leader ? (double)(v1 - v2) : (double)(v1 - v);
+    const double r = next_reach(e);
+    if (r <= 0.0) continue;
+    const double score = r * s * std::exp(-gap / (r * s));
+    if (score > best) { best = score; pick = &e; }
+  }
+  return pick;
+}
+
 bool Search::wants_more(int looks) {
   if (settled_) return false;
   if (looks < cfg_.sims) return true;
@@ -626,8 +732,8 @@ static std::vector<Edge *> likely_edges(Node *n, float skip) {
   return es;
 }
 
-void Search::ask_broad(std::vector<EvalFeatures> &out) {
-  Edge *top = select_contender();
+void Search::ask_broad(std::vector<EvalFeatures> &out, Edge *top) {
+  if (!top) top = select_contender();
   if (!top) return;
   step_into(*top);
   for (;;) {
@@ -648,12 +754,8 @@ void Search::ask_broad(std::vector<EvalFeatures> &out) {
       auto es = likely_edges(n, cfg_.skip_replies);
       es.erase(std::remove_if(es.begin(), es.end(), [&](const Edge *e) {  // value is known
                  return MOVE_TO_CARDS[e->move_id][13] == n->st.opp_size; }), es.end());
-      double best = -1.0;
-      for (Edge *e : es)
-        if (const double w = (double)e->prior / (double)(edge_n(*e) + 1); w > best) {
-          best = w;
-          next = e;
-        }
+      double w = 0.0;
+      next = pick_reply(es, w);
       if (next && (!next->child || !next->child->expanded)) {
         for (Edge *e : es)
           if ((int)out.size() < cfg_.reply_group && (!e->child || !e->child->expanded)) ask(*e, out);
@@ -753,8 +855,10 @@ std::vector<EvalFeatures> Search::select_looks() {
         }
       } else if (!mv && cfg_.broad) {
         if (phase1_looks_ < 0) phase1_looks_ = looks_;
-        // UCB may pick a paused move: look at its unchecked replies first.
-        if (Edge *u = cfg_.ucb_c > 0.0f ? select_ucb(false) : nullptr; u && !finished(*u)) {
+        // UCB or flip may pick a paused move: look at its unchecked replies first.
+        Edge *u = cfg_.flip_spread > 0.0f ? select_flip()
+                : cfg_.ucb_c > 0.0f       ? select_ucb(false) : nullptr;
+        if (u && !finished(*u)) {
           step_into(*u);
           Node *n = u->child;
           const int tail = skipped_from(n);
@@ -772,7 +876,7 @@ std::vector<EvalFeatures> Search::select_looks() {
           looks_ += (int)out.size();
           return out;
         }
-        ask_broad(out);
+        ask_broad(out, cfg_.flip_spread > 0.0f ? u : nullptr);
         if (out.empty()) {  // the line ended in a finished game, or there is none to follow
           ++looks_;
           backup();

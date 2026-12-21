@@ -175,6 +175,8 @@ int main(int argc, char **argv) {
   const float move_cut_b = num("--move-cut-b", SearchConfig{}.move_cut);
   const float tie_a = num("--tie-margin-a", 0.0f), tie_b = num("--tie-margin-b", 0.0f);
   const float ucb_a = num("--ucb-a", 0.0f), ucb_b = num("--ucb-b", 0.0f);
+  const float flip_a = num("--flip-a", 0.0f), flip_b = num("--flip-b", 0.0f);
+  const int flip_group_a = (int)num("--flip-group-a", 0.0f), flip_group_b = (int)num("--flip-group-b", 0.0f);
   const float gap_a = num("--gap-a", SearchConfig{}.contender_gap);
   const float gap_b = num("--gap-b", SearchConfig{}.contender_gap);
   const int block_min = std::atoi(arg(argc, argv, "--block-min", "1"));
@@ -412,6 +414,8 @@ int main(int argc, char **argv) {
                 sc.skip_moves = useA ? skip_moves_a : skip_moves_b;
                 sc.tie_margin = useA ? tie_a : tie_b;
                 sc.ucb_c = useA ? ucb_a : ucb_b;
+                sc.flip_spread = useA ? flip_a : flip_b;
+                sc.flip_group = useA ? flip_group_a : flip_group_b;
                 return sc;
               }());
         else
