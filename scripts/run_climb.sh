@@ -63,6 +63,9 @@ train() {  # train OUTFILE ARGS...; writes OUTFILE only when finished
 promote() {  # promote MODEL: the champion is either the old file or the complete new one
   cp "$1" "$CHAMP.part" && mv "$CHAMP.part" "$CHAMP" || { echo "ABORT: cannot promote $1"; exit 1; }
 }
+save_state() {  # save_state FIELDS...: replaced whole, never half written
+  echo "$*" > "$STATE.part" && mv "$STATE.part" "$STATE" || { echo "ABORT: cannot write $STATE"; exit 1; }
+}
 
 if [[ ! -f $STATE ]]; then
   if [[ -n $FROM ]]; then
@@ -75,17 +78,23 @@ if [[ ! -f $STATE ]]; then
     train "$CHAMP" --games-data ${T}_games.parquet --player-data ${T}_player.parquet --opp-data ${T}_opp.parquet --epochs "$TEACHER_EPOCHS"
     cp "$CHAMP" models/${OUT}_gen0.pt
   fi
-  echo "$((FROM_GEN + 1)) 0 $GAMES" > "$STATE"
+  save_state "$((FROM_GEN + 1)) 0 $GAMES"
   printf 'gen\tgames\tminutes\tvs champion (swept)\tvs reference (swept)\tpromoted\t1500 looks (swept)\n' > "$PROGRESS"
 fi
-read -r g misses games looks < "$STATE"
+read -r g misses games looks pending < "$STATE"
+# A promotion is recorded (next generation plus the winning model) before the champion file
+# changes, so an interruption in between finishes the promotion here instead of training the
+# same generation again from the new champion (audit 2, finding 2).
+if [[ -n ${pending:-} ]]; then
+  echo "finishing the promotion of $pending"; promote "$pending"; save_state "$g $misses $games $looks"
+fi
 games=${games:-$GAMES} SIMS=${looks:-$SIMS} LOOKS_MAX=${LOOKS_MAX:-0} last_len=0
 deadline=$([[ -n ${STOP_AT:-} ]] && date -d "$STOP_AT" +%s || echo 0)
 while :; do
   if ((misses >= PATIENCE && LOOKS_MAX > SIMS)); then
     SIMS=$((SIMS * 2 < LOOKS_MAX ? SIMS * 2 : LOOKS_MAX)) misses=0 last_len=$((last_len * 2))
     echo "no progress: $SIMS looks from here on"
-    echo "$g $misses $games $SIMS" > "$STATE"
+    save_state "$g $misses $games $SIMS"
   fi
   ((misses < PATIENCE && g <= MAX_GEN)) || break
   if ((deadline > 0 && $(date +%s) + last_len > deadline)); then
@@ -117,7 +126,7 @@ sys.exit(bad > 0 or not m)' ${d}_games.parquet || { echo "ABORT: illegal opening
   match "$m" "$REF" $((SEED + 40000 + g)); vs_ref=$score
   if match "$m" "$CHAMP" $((SEED + 30000 + g)) "$CHAMP_DEALS"; then
     vs_champ=$score promoted=yes
-    promote "$m"; misses=0; echo "PROMOTED gen$g"
+    misses=0; save_state "$((g + 1)) 0 $games $SIMS $m"; promote "$m"; echo "PROMOTED gen$g"
   else
     vs_champ=$score promoted=no
     misses=$((misses + 1)); echo "gen$g not promoted"
@@ -131,6 +140,6 @@ sys.exit(bad > 0 or not m)' ${d}_games.parquet || { echo "ABORT: illegal opening
     games=$((games * 2 < MAX_GAMES ? games * 2 : MAX_GAMES)) misses=0
     echo "no progress: $games games per generation from here on"
   fi
-  g=$((g + 1)); echo "$g $misses $games $SIMS" > "$STATE"
+  g=$((g + 1)); save_state "$g $misses $games $SIMS"
 done
 echo "CLIMB DONE: $OUT stopped before generation $g after $misses without progress"

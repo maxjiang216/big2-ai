@@ -1369,12 +1369,17 @@ std::vector<std::pair<int, long>> Search::root_visits(float tau) const {
   if (cfg_.depth2) {
     // Shares by value. A paused move counts with its estimate so far, which is at
     // most its best case, so it stays below the leader but is not wiped out.
+    // A paused move is also capped at the finished leader: when the budget runs out
+    // before its replies are checked, it must not outrank the move a match would play.
+    float lead = 2.0f;
+    for (const auto &e : root_->edges)
+      if (finished(e)) lead = lead > 1.5f ? e.child->value : std::max(lead, e.child->value);
     std::vector<std::pair<int, float>> vals;
     float top = -1.0f;
     for (const auto &e : root_->edges) {
       if (!e.child || !e.child->expanded) continue;
       float v = e.child->value;
-      if (!finished(e)) v = std::min(v, reply_bound(e.child).best_case);
+      if (!finished(e)) v = std::min({v, reply_bound(e.child).best_case, lead});
       vals.emplace_back(e.move_id, v);
       top = std::max(top, v);
     }

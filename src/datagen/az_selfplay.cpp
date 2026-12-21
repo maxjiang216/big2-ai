@@ -444,7 +444,9 @@ static void run_search_selfplay(NNEvaluator &nn, int total_games, int slots_n,
       auto visits = tr.root_visits();
       std::vector<std::pair<int, long>> prior;
       const std::vector<std::pair<int, long>> *dist = &visits;
-      if (visits.size() < 2) { prior = tr.root_prior(); dist = &prior; }
+      // Depth 2 shares come from values, so one surviving move is a decisive result,
+      // not a degenerate one: keep it (only an empty distribution falls back).
+      if (visits.empty() || (!g_depth2 && visits.size() < 2)) { prior = tr.root_prior(); dist = &prior; }
       // --no-explore: argmax (most-visited) move; hidden info + deal RNG already
       // spread the state distribution, so skip the visit-proportional sampling.
       int m;
