@@ -192,7 +192,7 @@ function playCurrent(isPlayer, info) {
   state.turn = !isPlayer;
 }
 
-// ─── CPU AI (typed-search WASM engine) ──────────────────────────────────────
+// ─── CPU AI (neural net + search, in a Web Worker) ─────────────────────────────────────
 
 // Selects `cards` (a 13-element rank-count vector from the engine) out of the
 // CPU's hand by marking matching cards (suit-agnostic). Returns true if the

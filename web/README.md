@@ -1,12 +1,15 @@
 # Big 2 — play the AI (web)
 
-A static browser game where you play Big 2 against the **AlphaZero neural-net
-player** (the `az_seq` history-transformer + MCTS). Inference runs entirely in
-your browser via **ONNX Runtime Web** inside a **Web Worker** — no backend.
+A static browser game where you play Big 2 against the **AlphaZero-style neural-net
+player**: the `az_seq` history transformer, gen-20 champion of the December 2026
+self-play climb (`models/climb2_seq_champ.pt`), with the depth-2 search (every
+move against every likely reply, then more looks for the close moves; up to 1000
+looks or 2.5 s per move). Inference runs entirely in your browser via **ONNX
+Runtime Web** inside a **Web Worker**; no backend.
 
-The net beats the previous web AI (`typed_search` v5 tables) ~57% head-to-head
-and the greedy baseline ~0.74 (paired), validated end-to-end in Node
-(`test_play.mjs`).
+The CPU plays each hand to win that hand (single-game net, trained at 49-49).
+After a hand, **Replay** shows the CPU's reasoning for every move and the net's
+guess at both hands.
 
 ## Layout
 
@@ -54,8 +57,8 @@ After a hand, **Replay & CPU thinking** steps through every move with both hands
 face up. At CPU turns it shows the search that actually chose the move
 (`Search.explain()` in `mcts.js`): each candidate's policy prior ("first
 instinct"), visits and estimated series win chance, the replies it expected from
-you against the one you made, and the line it expected. **Think 10× longer**
-re-searches the position with 1000 sims; on your own turns you can ask what the
+you against the one you made, and the line it expected. **Think 5× longer**
+re-searches the position with 2500 looks (the replay normally uses 500); on your own turns you can ask what the
 CPU would have played from your seat. **Save as file** exports the hand and all
 the search data as JSON.
 
@@ -64,7 +67,8 @@ the search data as JSON.
 From the repo root:
 
 ```bash
-uv run python -m nn.export_az_seq_onnx --model models/az_seq.pt --out web/model.onnx
+uv run python -m nn.export_az_seq_onnx --model models/climb2_seq_champ.pt --out web/model.onnx
+# then bump the ?v= tag on MODEL_URL in worker.js (model.onnx is cached as immutable)
 make az_moves_gen && ./bin/az_moves_gen > web/az_moves.json
 # series win-prob table (50x50 v[a][b]) -> compact JSON:
 python3 -c "import csv,json; v=[[0.0]*50 for _ in range(50)]; [v.__getitem__(int(r[0])).__setitem__(int(r[1]),round(float(r[2]),6)) for r in csv.reader(open('data/series_v_gen5.csv')) if r and r[0][:1].isdigit()]; json.dump(v,open('web/series_v_gen5.json','w'),separators=(',',':'))"
