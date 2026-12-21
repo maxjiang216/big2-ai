@@ -141,9 +141,10 @@ def position_text(d, i) -> str:
     lines.append("history: " + (" | ".join(seq) if seq else "(start of hand)"))
     lead = hist == 0 or tok[-1] == 0
     lines.append(f"trick: {'open (to-mover leads)' if lead else 'must beat ' + move_text(tok[-1])}")
-    lines.append(f"net: my win chance {d['v'][i]:.2f}" +
-                 (f", net's favourite move {move_text(int(d['ptop'][i]))} ({d['ptop_p'][i]:.0%})"
-                  if side == 1 else ""))
+    # The value head only trains on owner-to-move rows: elsewhere its output is meaningless.
+    if side == 1:
+        lines.append(f"net: my win chance {d['v'][i]:.2f}, net's favourite move "
+                     f"{move_text(int(d['ptop'][i]))} ({d['ptop_p'][i]:.0%})")
     return "\n".join(lines)
 
 
