@@ -1026,14 +1026,18 @@ std::vector<EvalFeatures> Search::select_looks() {
         // UCB or flip may pick a paused move: look at its unchecked replies first.
         if (cfg_.frontier) {
           const bool found = ask_frontier(out);
-          if (out.empty()) {  // nothing left worth asking, or only proven wins were asked
+          if (!out.empty()) {
+            looks_ += (int)out.size();
+            return out;
+          }
+          if (found || cfg_.frontier == 1) {  // only proven wins were asked; or 1: stop
             settled_ = !found;
             ++looks_;
             backup();
             return out;
           }
-          looks_ += (int)out.size();
-          return out;
+          path_.assign(1, root_);  // 2: nothing worth asking by frontier; use the plain path
+          path_tokens_.clear();
         }
         Edge *u = cfg_.flip_spread > 0.0f ? select_flip()
                 : cfg_.ucb_c > 0.0f       ? select_ucb(false) : nullptr;

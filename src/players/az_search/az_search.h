@@ -155,7 +155,7 @@ struct SearchConfig {
   // of the opponent's reply chances. leaf error = sqrt(v(1 - v)), times mid_err where a
   // trick is still open (someone must follow), since the net is less sure there. A
   // paused root move takes part too. Overrides flip_spread and ucb_c. 0: off.
-  int frontier = 0;
+  int frontier = 0;  // 1: stop when nothing is worth asking; 2: then use the plain broad path
   // depth2 second phase: stop once the leader's value - stop_k * its room to move (sd of
   // Search::uncertainty) beats every other finished move's value + stop_k * its room and
   // every paused move's best case. Checked every 16 looks. 0: off (use the whole budget).
