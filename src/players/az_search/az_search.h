@@ -145,6 +145,7 @@ struct SearchConfig {
   int endgame = 0;
   int endgame_calls = 600;
   int endgame_nodes = 200000;
+  bool endgame_opp1 = true;  // false: no opp1 solver; one-card positions ask the net too
   int reply_group = 8;  // broad: most replies asked for together below the first phase
   // Proven wins (prove_forced_win) at every node of ours: how many moves the
   // opponent could answer a proven line may contain. 0: only unbeatable moves.
@@ -218,7 +219,7 @@ extern std::atomic<long> g_eg_solved, g_eg_fallback, g_eg_calls;
 class EndgameTree {
 public:
   // False if the tree or the number of net calls would pass the caps.
-  bool build(const SearchState &root, long node_cap, int call_cap);
+  bool build(const SearchState &root, long node_cap, int call_cap, bool use_opp1 = true);
   // Positions to ask the net about (opponent to move), with their paths from the root.
   const std::vector<EvalFeatures> &requests() const { return req_feats_; }
   void apply(const std::vector<NetEval> &answers);  // in requests() order
@@ -243,6 +244,7 @@ private:
   std::vector<int> req_nodes_;
   std::vector<EvalFeatures> req_feats_;
   long visits_ = 0, node_cap_ = 0;
+  bool use_opp1_ = true;
   bool over_ = false;
   int root_move_ = -1;  // root is an opp1 lead: the solver's move
 };

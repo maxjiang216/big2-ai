@@ -1358,7 +1358,7 @@ bool Search::try_endgame() {
   if (cfg_.endgame <= 0 || cfg_.series || root_->terminal) return false;
   const SearchState &st = root_->st;
   if (hand_size(st.our_hand) + 2 * st.opp_size > cfg_.endgame) return false;
-  if (!eg_.build(st, cfg_.endgame_nodes, cfg_.endgame_calls)) {
+  if (!eg_.build(st, cfg_.endgame_nodes, cfg_.endgame_calls, cfg_.endgame_opp1)) {
     ++g_eg_fallback;
     return false;
   }
@@ -1414,7 +1414,8 @@ EvalFeatures eg_features(const SearchState &st, const std::vector<int> &path) {
 
 }  // namespace
 
-bool EndgameTree::build(const SearchState &root, long node_cap, int call_cap) {
+bool EndgameTree::build(const SearchState &root, long node_cap, int call_cap, bool use_opp1) {
+  use_opp1_ = use_opp1;
   nodes_.clear();
   req_nodes_.clear();
   req_feats_.clear();
@@ -1438,7 +1439,7 @@ void EndgameTree::visit(int idx, bool root) {
   auto set = [&](float v) { nodes_[idx].known = true; nodes_[idx].value = v; };
   if (hand_size(st.our_hand) == 0) return set(1.0f);
   if (st.opp_size == 0) return set(0.0f);
-  if (st.side == kUs && st.last_move == kPASS && st.opp_size == 1) {
+  if (use_opp1_ && st.side == kUs && st.last_move == kPASS && st.opp_size == 1) {
     const opp1::Belief b = opp1_belief(st, xmax);
     if (root) {
       const auto sol = opp1::solve_lead(st.our_hand, b, kNoSeries, st.my_pts, st.opp_pts);
@@ -1452,7 +1453,7 @@ void EndgameTree::visit(int idx, bool root) {
       : compute_possible_moves(st.our_hand, st.discard, st.opp_size, last, false);
   const int first = (int)nodes_.size(), count = (int)moves.size();
   if (first + count > node_cap_) { over_ = true; return; }
-  const bool opp1_node = st.side != kUs && st.opp_size == 1;
+  const bool opp1_node = use_opp1_ && st.side != kUs && st.opp_size == 1;
   for (int m : moves) {
     EgNode c;
     c.st = az_transition(st, m);

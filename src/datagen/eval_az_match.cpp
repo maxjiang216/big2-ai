@@ -177,6 +177,8 @@ int main(int argc, char **argv) {
   const float ucb_a = num("--ucb-a", 0.0f), ucb_b = num("--ucb-b", 0.0f);
   const float flip_a = num("--flip-a", 0.0f), flip_b = num("--flip-b", 0.0f);
   const int endgame_a = (int)num("--endgame-a", 0.0f), endgame_b = (int)num("--endgame-b", 0.0f);
+  const bool endgame_opp1 = num("--endgame-opp1", 1.0f) != 0.0f;
+  const int endgame_calls = (int)num("--endgame-calls", (float)SearchConfig{}.endgame_calls);
   const int flip_group_a = (int)num("--flip-group-a", 0.0f), flip_group_b = (int)num("--flip-group-b", 0.0f);
   const float gap_a = num("--gap-a", SearchConfig{}.contender_gap);
   const float gap_b = num("--gap-b", SearchConfig{}.contender_gap);
@@ -418,6 +420,8 @@ int main(int argc, char **argv) {
                 sc.flip_spread = useA ? flip_a : flip_b;
                 sc.flip_group = useA ? flip_group_a : flip_group_b;
                 sc.endgame = useA ? endgame_a : endgame_b;
+                sc.endgame_opp1 = endgame_opp1;
+                sc.endgame_calls = endgame_calls;
                 return sc;
               }());
         else
