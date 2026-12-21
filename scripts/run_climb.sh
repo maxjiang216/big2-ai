@@ -29,14 +29,20 @@ TEACHER_EPOCHS=${TEACHER_EPOCHS:-30}
 # At 0.0455 gen 9 played the best move 65% of the time (scripts/selfplay_move_loss.py).
 PLAY_TAU=${PLAY_TAU:-0.015}
 PY=.venv/bin/python CHAMP=models/${OUT}_champ.pt STATE=logs/$OUT.state PROGRESS=logs/${OUT}_progress.tsv
-SEARCH="--fuser 0 --slots 2048 --threads 8 --device cuda" REF=models/az_seq_group.pt
+REF=models/az_seq_group.pt
+# Games played at once shrink as the looks grow (the user asked for it after the laptop went down at
+# 800 looks on 2026-12-20): slots x looks stays at 2048 x 400, so 1024 at 800, 512 at 1600, floor 128.
+search() {  # search LOOKS: the shared search flags for that many looks
+  local s=$((2048 * 400 / $1)); ((s > 2048)) && s=2048; ((s < 128)) && s=128
+  echo "--fuser 0 --slots $s --threads 8 --device cuda"
+}
 mkdir -p logs
 # The same net as models/az_seq.pt, saved with the entry point for shared rows.
 [[ -s $REF ]] || $PY -m scripts.reexport_seq models/az_seq.pt "$REF" || { echo "ABORT: no reference net"; exit 1; }
 
 match() {  # match A B SEED [DEALS] [LOOKS OF A]: prints the result; succeeds if A sweeps significantly more deals
   echo "== $1 vs $2${5:+, $5 looks against $SIMS}"
-  local r; r=$(bin/eval_az_match --model-a "$1" --model-b "$2" --deals "${4:-$DEALS}" --sims "${5:-$SIMS}" --sims-b "$SIMS" --seed "$3" $SEARCH \
+  local r; r=$(bin/eval_az_match --model-a "$1" --model-b "$2" --deals "${4:-$DEALS}" --sims "${5:-$SIMS}" --sims-b "$SIMS" --seed "$3" $(search $((${5:-$SIMS} > SIMS ? ${5:-$SIMS} : SIMS))) \
     --depth2-a 1 --depth2-b 1 --blocks-a 1 --blocks-b 1 --broad-a 1 --broad-b 1 2>&1 | grep -E "A wins|[Ss]weep|SWEEPS")
   [[ $r == *"A wins"*"sweeps: A="* ]] || { echo "ABORT: match failed"; exit 1; }
   echo "$r"
@@ -88,7 +94,7 @@ while :; do
   d=data/${OUT}_gen$g m=models/${OUT}_gen$g.pt
   echo "######## $OUT generation $g, $games games, $SIMS looks, $misses without progress  $(date '+%F %T')"
   began=$SECONDS more_looks=-
-  bin/az_selfplay --games "$games" --sims "$SIMS" --depth2 1 --blocks 1 --broad 1 $SEARCH --seed $((SEED + 20000 + g)) --model "$CHAMP" --play-tau "$PLAY_TAU" \
+  bin/az_selfplay --games "$games" --sims "$SIMS" --depth2 1 --blocks 1 --broad 1 $(search "$SIMS") --seed $((SEED + 20000 + g)) --model "$CHAMP" --play-tau "$PLAY_TAU" \
     --player-out ${d}_player.parquet --opp-out ${d}_opp.parquet --games-out ${d}_games.parquet \
     --stats-out ${d}_stats.parquet || { echo "ABORT: self-play failed"; exit 1; }
   # Nothing is on the table at the start of a game, so nobody may open with a pass.
