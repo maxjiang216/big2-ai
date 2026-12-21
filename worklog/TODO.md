@@ -66,8 +66,8 @@ proves nothing.
 - [ ] **`models/az_seq.pt` — series input columns are a zero fixed point.** *Verified.*
   `size_embed.weight[:, 3:5]` (`mpts`, `opts`) is exactly 0.0; the ONNX `value` output is
   bit-identical for `sides=[…,0,0]` vs `[…,0.98,0.02]`. Zero input × zero weight = zero
-  gradient, so no amount of training recovers them. Any series work must **re-init those
-  columns with noise** before warm-start (`nn/train_az_seq.py:170-176`).
+  gradient while the score is always 0. *Correction 2026-12-20:* nonzero scores do train them,
+  so re-initialising is optional; single games are now 49-49. Old advice: re-init before warm-start (`nn/train_az_seq.py:170-176`).
   *Test:* a check that no `size_embed` column is all-zero after init.
 
 - [ ] **`src/players/az_search/az_search.cpp` — no Dirichlet root noise anywhere in the II
@@ -303,3 +303,42 @@ same factored move output (user, 2026-12-19).
 4. `az_pi` -> `az_ii`, with the `az_seq` design as the student. Retrain `az_pi` after the bomb fix first.
 
 Regenerate the `typed_search` teacher games before 1 and 2 share a start: gen 0 data lacks forced turns.
+
+Search (user, 2026-12-19): retest full depth 2 and wider branching, kept separate from the net
+comparisons so only one thing changes at a time.
+
+- First as a player only, same net on both sides: `scripts/run_search_retest.sh` on `hf_full`.
+- `hf_full` estimates run about 0.15 high after search; picking by estimate may suffer from that.
+- If an arm wins at equal cost, use it to generate self-play games and compare with the usual search.
+
+Step 1 net: `--net nohist` on branch `no-history` (worktree `../big2-ai-nohist`); steps 1 and 2 are
+compared by `scripts/run_history_comparison.sh` there.
+
+Queued 2026-12-19 after `label-2x2`: `search-retest` (600 deals per arm, log `runs/search-retest.log`,
+read with `web/ab_summary.py`).
+
+**Changed 2026-12-19 (user): compare nets only once they have plateaued.** `history-comparison` was
+cancelled before it started. Instead `climb-seq` (log `../big2-ai-nohist/runs/climb-seq.log`) goes
+on from generation 4 of `clean-retries` until 3 generations in a row fail to beat the champion.
+Main question: how high can `az_seq` go? The scale is the win rate against `models/az_seq.pt`.
+To stop it, kill it; to resume, run the same command again:
+`cd ../big2-ai-nohist && OUT=climb_seq NET=seq FROM=clean FROM_GEN=4 scripts/run_climb.sh`.
+Later: the same for `NET=nohist`, then play the two champions against each other. A plateau with June's
+search may be the search's limit, not the net's: then try wider search in self-play.
+
+Both use June's self-play search, 200 looks.
+
+Results of all these runs are kept in `worklog/results/2026-12-clean-reruns/` (summary, full logs,
+metrics, checksums) with the nets in `data/archive/`. Refresh: `scripts/archive_2026_12_19.sh`; the
+queued `archive-results` run does it after `climb-seq`, but committing it is manual
+(`git add -f` the metrics: `*.jsonl` is ignored).
+
+## Added 2026-12-20
+
+- [ ] **The web search has three bugs already fixed in C++** (found by reading, not yet tested there).
+  `web/engine.js` `groupOppMoves` merges bombs that end the game with bombs we can answer;
+  `web/mcts.js` `expandOpp` uses the net's value for replies that win on the spot, and gives every
+  long straight the full probability of their shared output. C++ fixes and tests: commit "Fix opener,
+  search and teacher errors found by the audit". Recheck the web player's strength after the port.
+- [ ] Training on real series: follow the exact opener rules (3 of spades in the first game, then the
+  last winner). Single games keep seat 0 as the opener by design.
