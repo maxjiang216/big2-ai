@@ -161,6 +161,7 @@ struct SearchConfig {
   // every paused move's best case. Checked every 16 looks. 0: off (use the whole budget).
   float stop_k = 0.0f;
   float mid_err = 1.0f;
+  float fr_sd = 1.0f;  // frontier: scale on room to move in the overtake chances (trace: drift ~0.3 sd)
   // Proven wins (prove_forced_win) at every node of ours: how many moves the
   // opponent could answer a proven line may contain. 0: only unbeatable moves.
   int proof_beatable = 1;

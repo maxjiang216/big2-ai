@@ -802,8 +802,8 @@ double Search::leaf_err(float v, bool mid) const {
 }
 
 // Chance that a value `gap` below the best ends above it, both with room `sd_a`, `sd_b`.
-static double overtake(double gap, double sd_a, double sd_b) {
-  const double s = std::sqrt(sd_a * sd_a + sd_b * sd_b) + 1e-3;
+static double overtake(double gap, double sd_a, double sd_b, double scale) {
+  const double s = scale * std::sqrt(sd_a * sd_a + sd_b * sd_b) + 1e-3;
   return 0.5 * std::erfc(gap / (s * std::sqrt(2.0)));
 }
 
@@ -846,7 +846,7 @@ Search::Front Search::front_eval(Node *n) {
           const Edge &e = n->edges[i];
           if (!e.child || !e.child->expanded) continue;
           // The best move's own error counts fully; a rival's by its chance to overtake.
-          const double rel = i == best ? 1.0 : overtake(vb - e.child->value, kids[i].sd, sdb);
+          const double rel = i == best ? 1.0 : overtake(vb - e.child->value, kids[i].sd, sdb, cfg_.fr_sd);
           if (rel * kids[i].score > f.score) { f.score = rel * kids[i].score; next = i; }
         }
       }
@@ -896,8 +896,8 @@ bool Search::ask_frontier(std::vector<EvalFeatures> &out) {
   Edge *top = nullptr;
   double best = 0.0;
   for (auto &[e, k] : kids) {
-    const double rel = e == lead ? overtake(lead->child->value - v2, lead_sd, sd2)
-                                 : overtake(lead->child->value - e->child->value, k.sd, lead_sd);
+    const double rel = e == lead ? overtake(lead->child->value - v2, lead_sd, sd2, cfg_.fr_sd)
+                                 : overtake(lead->child->value - e->child->value, k.sd, lead_sd, cfg_.fr_sd);
     if (rel * k.score > best) { best = rel * k.score; top = e; }
   }
   if (!top) return false;
