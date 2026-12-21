@@ -777,3 +777,13 @@ $(BIN_DIR)/az_d2_parity: $(CORE_OBJS) $(BUILD_DIR)/src/players/typed_search/move
 	$(CXX) $(CXXFLAGS) -o $@ $^ $(LDFLAGS)
 
 az_d2_parity: dirs $(BIN_DIR)/az_d2_parity
+
+# bin/fanout_size — net calls a complete endgame fan-out needs, by cards left (torch-free)
+$(BUILD_DIR)/research/fanout_size.o: research/fanout_size.cpp | dirs
+	@mkdir -p $(BUILD_DIR)/research
+	$(CXX) $(CXXFLAGS) $(DEPFLAGS) $(INCLUDES) -c $< -o $@
+
+$(BIN_DIR)/fanout_size: $(CORE_OBJS) $(BUILD_DIR)/src/players/typed_search/move_grouping.o $(BUILD_DIR)/src/players/az_search/az_search.o $(BUILD_DIR)/research/fanout_size.o
+	$(CXX) $(CXXFLAGS) -o $@ $^ $(LDFLAGS)
+
+fanout_size: dirs $(BIN_DIR)/fanout_size
