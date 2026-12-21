@@ -11,6 +11,11 @@
 #   OUT=climb2_seq NET=seq FROM=climb_seq FROM_GEN=6 SEED=100000 scripts/run_climb.sh   # go on from a champion
 #   OUT=climb_nohist NET=nohist scripts/run_climb.sh                   # from typed_search games
 # Starting FROM a champion copies the net only: its old games are not trained on.
+# LOOKS_MAX > SIMS: on a plateau double the looks (up to LOOKS_MAX) instead of the games; the state
+# file keeps the current looks, so a resumed climb carries on at them.
+# STOP_AT (a date, e.g. "08:00 tomorrow"): start no generation that would end after it, judging by
+# the last one's length (doubled after the looks double).
+#   LOOKS_MAX=6400 STOP_AT="08:00 tomorrow" OUT=climb2_seq SIMS=400 GAMES=40000 scripts/run_climb.sh
 # SEED shifts every seed, so that a new climb gets new games and deals.
 # 10 epochs at 1e-4: scripts/finetune_check.py; the old 30 at 3e-4 stopped helping after one.
 # Every generation also plays the fixed reference net models/az_seq.pt, the scale for "how high".
@@ -67,11 +72,21 @@ if [[ ! -f $STATE ]]; then
   echo "$((FROM_GEN + 1)) 0 $GAMES" > "$STATE"
   printf 'gen\tgames\tminutes\tvs champion (swept)\tvs reference (swept)\tpromoted\t1500 looks (swept)\n' > "$PROGRESS"
 fi
-read -r g misses games < "$STATE"
-games=${games:-$GAMES}
-while ((misses < PATIENCE && g <= MAX_GEN)); do
+read -r g misses games looks < "$STATE"
+games=${games:-$GAMES} SIMS=${looks:-$SIMS} LOOKS_MAX=${LOOKS_MAX:-0} last_len=0
+deadline=$([[ -n ${STOP_AT:-} ]] && date -d "$STOP_AT" +%s || echo 0)
+while :; do
+  if ((misses >= PATIENCE && LOOKS_MAX > SIMS)); then
+    SIMS=$((SIMS * 2 < LOOKS_MAX ? SIMS * 2 : LOOKS_MAX)) misses=0 last_len=$((last_len * 2))
+    echo "no progress: $SIMS looks from here on"
+    echo "$g $misses $games $SIMS" > "$STATE"
+  fi
+  ((misses < PATIENCE && g <= MAX_GEN)) || break
+  if ((deadline > 0 && $(date +%s) + last_len > deadline)); then
+    echo "STOP_AT: generation $g would end after $(date -d @$deadline '+%F %T')"; break
+  fi
   d=data/${OUT}_gen$g m=models/${OUT}_gen$g.pt
-  echo "######## $OUT generation $g, $games games, $misses without progress  $(date '+%F %T')"
+  echo "######## $OUT generation $g, $games games, $SIMS looks, $misses without progress  $(date '+%F %T')"
   began=$SECONDS more_looks=-
   bin/az_selfplay --games "$games" --sims "$SIMS" --depth2 1 --blocks 1 --broad 1 $SEARCH --seed $((SEED + 20000 + g)) --model "$CHAMP" --play-tau "$PLAY_TAU" \
     --player-out ${d}_player.parquet --opp-out ${d}_opp.parquet --games-out ${d}_games.parquet \
@@ -101,14 +116,15 @@ sys.exit(bad > 0 or not m)' ${d}_games.parquet || { echo "ABORT: illegal opening
     vs_champ=$score promoted=no
     misses=$((misses + 1)); echo "gen$g not promoted"
   fi
-  if ((HEADROOM_EVERY > 0 && g % HEADROOM_EVERY == 0)); then
+  if ((HEADROOM_EVERY > 0 && g % HEADROOM_EVERY == 0 && SIMS < 1500)); then
     match "$CHAMP" "$CHAMP" $((SEED + 50000 + g)) "$DEALS" 1500; more_looks=$score
   fi
-  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$g" "$games" $(((SECONDS - began + 30) / 60)) "$vs_champ" "$vs_ref" "$promoted" "$more_looks" >> "$PROGRESS"
-  if ((misses >= PATIENCE && games < MAX_GAMES)); then
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$g" "$games@$SIMS" $(((SECONDS - began + 30) / 60)) "$vs_champ" "$vs_ref" "$promoted" "$more_looks" >> "$PROGRESS"
+  last_len=$((SECONDS - began))
+  if ((misses >= PATIENCE && LOOKS_MAX <= SIMS && games < MAX_GAMES)); then
     games=$((games * 2 < MAX_GAMES ? games * 2 : MAX_GAMES)) misses=0
     echo "no progress: $games games per generation from here on"
   fi
-  g=$((g + 1)); echo "$g $misses $games" > "$STATE"
+  g=$((g + 1)); echo "$g $misses $games $SIMS" > "$STATE"
 done
 echo "CLIMB DONE: $OUT stopped before generation $g after $misses without progress"
