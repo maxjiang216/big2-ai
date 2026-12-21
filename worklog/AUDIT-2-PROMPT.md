@@ -54,14 +54,6 @@ Out of scope: `web/` (except as a second implementation to compare against; see 
 solver (`--endgame`, off in the climb), `az_pi`, `az_ii`, series play, style, refactoring, speed and
 tuning ideas.
 
-## Unexplained symptom
-
-Overnight, gen 29 (`models/climb2_seq_gen29.pt`) beat the gen-20 champion at 1600 looks and was
-promoted, sweeping 233 deals to gen 20's 155. Against the fixed reference net
-(`models/az_seq_group.pt`) it did slightly worse than gen 20: 665–22 sweeps vs 697–18. Table:
-`logs/climb2_seq_progress.tsv` in `../big2-ai-d2` (read only). It may be noise or
-non-transitivity. Say whether anything in the match code could produce it. Low priority.
-
 ## How to work
 
 - Read every in-scope file in full before concluding anything about it.
