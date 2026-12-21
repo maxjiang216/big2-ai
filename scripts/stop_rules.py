@@ -65,6 +65,41 @@ for g in [0.05, 0.10, 0.20]:
     for f in [0.25, 0.5]:
         report(f"m>={g:.2f} after {f:.0%}", p2[(p2.margin >= g) & (p2.looks >= f * p2.total)])
 
+# Room to move (Search::uncertainty): does sd predict how far a finished move's value still
+# drifts before the search ends?  Long table: one row per (trace row, traced move).
+if "s_lead" in steps.columns:
+    parts = [p2[KEY + ["looks", "total"]].assign(move=p2.leader, v=p2.v_lead, sd=p2.s_lead, lin=p2.u_lead)]
+    for i in range(1, 5):
+        q = p2[p2[f"o{i}m"] >= 0]
+        parts.append(q[KEY + ["looks", "total"]].assign(move=q[f"o{i}m"], v=q[f"o{i}v"], sd=q[f"o{i}s"],
+                                                       lin=q[f"o{i}u"]))
+    lt = pd.concat(parts, ignore_index=True)
+    lt["final_v"] = val.reindex(list(zip(lt.game_id, lt.hist_idx, lt.seat, lt.move.astype(int)))).values
+    lt = lt[lt.final_v.notna()]
+    lt["drift"] = (lt.final_v - lt.v).abs()
+    lt["left"] = 1 - lt.looks / lt.total
+    print(f"\ndrift of finished moves' values to the end ({len(lt):,} move-rows)")
+    print(f"corr(drift, sd) {lt.drift.corr(lt.sd):.3f}  corr(drift, sd*sqrt(left)) "
+          f"{lt.drift.corr(lt.sd * np.sqrt(lt.left)):.3f}  corr(drift, lin) {lt.drift.corr(lt.lin):.3f}  "
+          f"corr(drift, left) {lt.drift.corr(lt.left):.3f}")
+    lt["sd_bin"] = pd.qcut(lt.sd, 10, duplicates="drop")
+    t = lt.groupby("sd_bin", observed=True).drift.agg(["size", "mean", lambda x: x.quantile(0.9),
+                                                       lambda x: x.quantile(0.99)])
+    t.columns = ["rows", "mean drift", "q90", "q99"]
+    print(t.to_string(float_format=lambda x: f"{x:.4f}"))
+    z = lt.drift / lt.sd.clip(lower=1e-4)
+    print("drift/sd quantiles: " + "  ".join(f"q{int(q * 100)} {z.quantile(q):.2f}" for q in
+                                            [0.5, 0.9, 0.95, 0.99]))
+    others_hi = lambda k: np.maximum.reduce([np.where(p2[f"o{i}m"] >= 0, p2[f"o{i}v"] + k * p2[f"o{i}s"], -9)
+                                            for i in range(1, 5)])
+    print(f"\n{'rule':<22}{'fires':>7}{'saved':>9}{'wrong':>9}{'wrong/all':>9}"
+          f"{'regret':>9}{'>.02/all':>9}{'regret/dec':>10}")
+    report("lone finished move", p2[(p2.n_fin == 1)])
+    for k in [0.25, 0.5, 1.0, 1.5, 2.0, 3.0]:
+        lo = p2.v_lead - k * p2.s_lead
+        report(f"conf k={k}", p2[(lo > others_hi(k)) & (lo > p2.max_bound)])
+        report(f"conf k={k} or lone", p2[((lo > others_hi(k)) & (lo > p2.max_bound)) | (p2.n_fin == 1)])
+
 # Which decisions stay competitive: the leader still changes in the second half.
 ch = steps.sort_values(KEY + ["looks"])
 ch["changed"] = ch.groupby(KEY).leader.diff().fillna(0).ne(0)
