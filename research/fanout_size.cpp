@@ -2,6 +2,7 @@
 //
 //   make fanout_size && ./bin/fanout_size [games=2000] [seed=1] [cap=2000000]
 //
+//   [max_total=8]; rows are (mover's cards, opponent's cards).
 // Plays quick heuristic games (shed the most cards, lowest rank first; pass 10% of
 // the time when able) and, at every decision with 4..8 cards left in both hands
 // together, expands the whole tree from the mover's view to the end of the hand:
@@ -40,8 +41,46 @@ static void normalize(SearchState &s) {
 
 struct Count {
   long nodes = 0, calls = 0, calls2 = 0;
+  long pcalls = 0, pcalls2 = 0;  // after pruning certain subtrees (see solve)
   bool capped = false;
 };
+
+// Certain results, from the cards alone: a CPU position whose every option ends the
+// same way, or one of ours with a certain win (we play it) or only certain losses,
+// needs no net call; the reply chances cannot change its value.
+enum Status { WIN, LOSS, MIXED };
+struct Solved { Status st; long calls, calls2; };
+
+static Solved solve(const SearchState &s, Count &c, long cap) {
+  if (c.nodes >= cap) { c.capped = true; return {MIXED, 0, 0}; }
+  ++c.nodes;
+  if (hand_size(s.our_hand) == 0) return {WIN, 0, 0};
+  if (s.opp_size == 0) return {LOSS, 0, 0};
+  const Move last(s.last_move);
+  std::vector<int> mv = s.side == kUs
+      ? compute_legal_moves(s.our_hand, last)
+      : compute_possible_moves(s.our_hand, s.discard, s.opp_size, last, false);
+  bool any_win = false, all_win = true, all_loss = true;
+  long calls = 0, calls2 = 0;
+  for (int m : mv) {
+    SearchState n = az_transition(s, m);
+    normalize(n);
+    const Solved r = solve(n, c, cap);
+    if (c.capped) return {MIXED, 0, 0};
+    any_win |= r.st == WIN;
+    all_win &= r.st == WIN;
+    all_loss &= r.st == LOSS;
+    if (r.st == MIXED) { calls += r.calls; calls2 += r.calls2; }
+  }
+  if (s.side == kUs) {
+    if (any_win) return {WIN, 0, 0};
+    if (all_loss) return {LOSS, 0, 0};
+    return {MIXED, calls, calls2};
+  }
+  if (all_win) return {WIN, 0, 0};
+  if (all_loss) return {LOSS, 0, 0};
+  return {MIXED, calls + 1, calls2 + (s.opp_size >= 2 ? 1 : 0)};
+}
 
 static void walk(const SearchState &s, Count &c, long cap) {
   if (c.nodes >= cap) { c.capped = true; return; }
@@ -82,6 +121,7 @@ int main(int argc, char **argv) {
   const int games = argc > 1 ? std::atoi(argv[1]) : 2000;
   const unsigned seed = argc > 2 ? (unsigned)std::atoi(argv[2]) : 1;
   const long cap = argc > 3 ? std::atol(argv[3]) : 2000000;
+  const int max_total = argc > 4 ? std::atoi(argv[4]) : 8;
   std::mt19937 rng(seed);
   std::map<int, std::vector<Count>> by_total;
   for (int gi = 0; gi < games; ++gi) {
@@ -91,8 +131,9 @@ int main(int argc, char **argv) {
     while (!g.is_over()) {
       const int me = g.current_player();
       const int total = g.get_player_hand_size(0) + g.get_player_hand_size(1);
-      if (total >= 4 && total <= 8 && !seen[total]) {
-        seen[total] = true;
+      const int key = g.get_player_hand_size(me) * 100 + g.get_player_hand_size(1 - me);
+      if (total >= 4 && total <= max_total && !seen[key]) {
+        seen[key] = true;
         SearchState s;
         s.our_hand = g.player_hand(me);
         s.opp_size = (std::int8_t)g.get_player_hand_size(1 - me);
@@ -101,12 +142,19 @@ int main(int argc, char **argv) {
         s.side = kUs;
         Count c;
         walk(s, c, cap);
-        by_total[total].push_back(c);
+        if (!c.capped) {
+          Count d;
+          const Solved r = solve(s, d, cap);
+          c.pcalls = r.calls;
+          c.pcalls2 = r.calls2;
+        }
+        by_total[key].push_back(c);
       }
       g.apply_move(heuristic(g, rng));
     }
   }
-  std::printf("total   n   calls: median   p90     p99     max   | calls>=2: median  p90     max  | capped\n");
+  std::printf("us v opp n   calls: median   p90     max   | calls>=2: median  p90     max  "
+              "| pruned: median   p90     max   | pruned>=2: median  p90     max  | capped\n");
   for (auto &[t, v] : by_total) {
     auto q = [&](auto key, double p) {
       std::vector<long> x;
@@ -116,10 +164,13 @@ int main(int argc, char **argv) {
     };
     auto calls = [](const Count &c) { return c.calls; };
     auto calls2 = [](const Count &c) { return c.calls2; };
+    auto pc = [](const Count &c) { return c.capped ? 1L << 40 : c.pcalls; };
+    auto pc2 = [](const Count &c) { return c.capped ? 1L << 40 : c.pcalls2; };
     int capped = 0;
     for (auto &c : v) capped += c.capped;
-    std::printf("%5d %5zu   %7ld %7ld %7ld %7ld   |  %7ld %7ld %7ld  | %d\n", t, v.size(),
-                q(calls, 0.5), q(calls, 0.9), q(calls, 0.99), q(calls, 1.0),
-                q(calls2, 0.5), q(calls2, 0.9), q(calls2, 1.0), capped);
+    std::printf("%2d v %2d %4zu   %7ld %7ld %7ld   |  %7ld %7ld %7ld  |  %7ld %7ld %7ld  |  %7ld %7ld %7ld  | %d\n",
+                t / 100, t % 100, v.size(), q(calls, 0.5), q(calls, 0.9), q(calls, 1.0),
+                q(calls2, 0.5), q(calls2, 0.9), q(calls2, 1.0),
+                q(pc, 0.5), q(pc, 0.9), q(pc, 1.0), q(pc2, 0.5), q(pc2, 0.9), q(pc2, 1.0), capped);
   }
 }
