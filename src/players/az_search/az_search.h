@@ -302,6 +302,16 @@ public:
   // child is visited). Returns the forced-win one-hot when one exists.
   std::vector<std::pair<int, long>> root_prior() const;
   bool root_terminal() const { return root_->terminal; }
+  // depth2 trace: where the root choice stands right now. leader: best_move();
+  // v_second: best other finished move (-1: none); max_bound: best case of any
+  // unfinished root move (2: one not even looked at yet; -1: none); live: unfinished
+  // moves whose best case still beats the leader. phase2: the first phase is over.
+  struct RootSnap {
+    int leader = -1, n_fin = 0, live = 0;
+    float v_lead = -1.0f, v_second = -1.0f, max_bound = -1.0f;
+    bool phase2 = false;
+  };
+  RootSnap root_snap() const;
 
   // Introspection (tests).
   std::size_t num_nodes() const { return live_nodes_; }

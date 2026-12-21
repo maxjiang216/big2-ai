@@ -1293,6 +1293,25 @@ int Search::best_move() const {
   return best;
 }
 
+Search::RootSnap Search::root_snap() const {
+  RootSnap r;
+  r.phase2 = phase1_looks_ >= 0;
+  r.leader = best_move();
+  for (const auto &e : root_->edges)
+    if (e.move_id == r.leader && e.child && e.child->expanded) r.v_lead = e.child->value;
+  for (const auto &e : root_->edges) {
+    if (finished(e)) {
+      ++r.n_fin;
+      if (e.move_id != r.leader) r.v_second = std::max(r.v_second, e.child->value);
+      continue;
+    }
+    const float b = (!e.child || !e.child->expanded) ? 2.0f : reply_bound(e.child).best_case;
+    r.max_bound = std::max(r.max_bound, b);
+    if (b > r.v_lead) ++r.live;
+  }
+  return r;
+}
+
 std::vector<std::pair<int, long>> Search::root_visits(float tau) const {
   std::vector<std::pair<int, long>> out;
   if (tau <= 0.0f) tau = cfg_.tau;

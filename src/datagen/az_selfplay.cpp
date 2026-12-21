@@ -81,6 +81,10 @@ static float g_tau = 0.0455f;
 // depth2: the move played is sampled from value shares at this tau; the policy
 // target keeps g_tau. 0: same as g_tau.
 static float g_play_tau = 0.0f;
+// --trace FILE: depth-2 root trace for stopping-rule analysis (scripts/stop_rules.py).
+// One CSV row whenever the leader or phase changes, every 16 looks, and a final 'F' row.
+static FILE *g_trace = nullptr;
+static std::mutex g_trace_mu;
 static float g_skip = 0.01f;
 static bool g_blocks = false;
 static int g_block_min = 1;
@@ -274,6 +278,7 @@ struct Slot {
   int mover = 0;
   int turn = 0;
   int sims_done = 0;
+  int tr_looks = -1000, tr_leader = -2, tr_phase = -1;  // --trace: last row written
   std::size_t p_from = 0, o_from = 0;  // sample range start for this game
   bool active = false;
   bool searching = false;  // mid-search (true) vs needs a new decision setup
@@ -407,6 +412,24 @@ static void run_search_selfplay(NNEvaluator &nn, int total_games, int slots_n,
       return true;
     };
 
+    auto trace_row = [&](Slot &s, char kind, int chosen) {
+      if (!g_trace) return;
+      const Search &tr = *s.tree[s.mover];
+      const az_search::Node *root = tr.root_node();
+      if (root->terminal || root->forced_win_move != -1) return;
+      const auto r = tr.root_snap();
+      if (kind != 'F' && r.leader == s.tr_leader && (int)r.phase2 == s.tr_phase &&
+          s.sims_done - s.tr_looks < 16)
+        return;
+      s.tr_looks = s.sims_done, s.tr_leader = r.leader, s.tr_phase = r.phase2;
+      std::lock_guard<std::mutex> lk(g_trace_mu);
+      std::fprintf(g_trace, "%d,%d,%d,%d,%d,%d,%d,%d,%c,%d,%d,%.5f,%.5f,%.5f,%d,%d,%d\n", s.game_id,
+                   (int)s.history.size(), s.mover, az_search::hand_size(root->st.our_hand),
+                   root->st.opp_size, (int)(root->st.last_move == kPASS), (int)root->edges.size(),
+                   s.sims_done, kind, (int)r.phase2, r.leader, r.v_lead, r.v_second,
+                   r.max_bound, r.n_fin, r.live, chosen);
+    };
+
     auto complete_decision = [&](Slot &s) {
       Search &tr = *s.tree[s.mover];
       tr.finalize();
@@ -446,6 +469,8 @@ static void run_search_selfplay(NNEvaluator &nn, int total_games, int slots_n,
                               e.move_id == m});
         }
       }
+      trace_row(s, 'F', m);
+      s.tr_looks = -1000, s.tr_leader = -2, s.tr_phase = -1;
       record_decision(s.game, s.mover, m, *dist, s.game_id, s.turn++,
                       (int)s.history.size(), lps, los);
       s.game.apply_move(m);  // trees persist; next setup_decision re-roots
@@ -499,6 +524,7 @@ static void run_search_selfplay(NNEvaluator &nn, int total_games, int slots_n,
           s.result_ready.store(false, std::memory_order_relaxed);
           s.waiting = false;
           s.sims_done += (int)s.neval.size();
+          trace_row(s, 'S', -1);
           std::vector<NetEval>().swap(s.neval);  // 4 KB each: do not keep the largest group
           continue;
         }
@@ -648,6 +674,12 @@ int main(int argc, char **argv) {
   g_depth2 = std::atoi(arg(argc, argv, "--depth2", "0"));
   g_tau = (float)std::atof(arg(argc, argv, "--tau", "0.0455"));
   g_play_tau = (float)std::atof(arg(argc, argv, "--play-tau", "0"));
+  if (const std::string tf = arg(argc, argv, "--trace", ""); !tf.empty()) {
+    g_trace = std::fopen(tf.c_str(), "w");
+    if (!g_trace) { std::fprintf(stderr, "cannot write %s\n", tf.c_str()); return 1; }
+    std::fprintf(g_trace, "game_id,hist_idx,seat,our_size,opp_size,lead,n_moves,looks,kind,"
+                          "phase2,leader,v_lead,v_second,max_bound,n_fin,live,chosen\n");
+  }
   g_skip = (float)std::atof(arg(argc, argv, "--skip-replies", "0.01"));
   // --blocks 1: ask for many replies to a move together; needs a net with forward_group.
   g_blocks = std::atoi(arg(argc, argv, "--blocks", "0"));
@@ -737,5 +769,6 @@ int main(int argc, char **argv) {
   if (!stats_out.empty()) write_stats_parquet(stats_out, stats);
   t_write.stop();
   az_prof::report();
+  if (g_trace) std::fclose(g_trace);
   return 0;
 }
