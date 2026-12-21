@@ -28,6 +28,7 @@ TEACHER_EPOCHS=${TEACHER_EPOCHS:-30}
 # Self-play samples the played move at PLAY_TAU (sharper); the policy target keeps tau 0.0455.
 # At 0.0455 gen 9 played the best move 65% of the time (scripts/selfplay_move_loss.py).
 PLAY_TAU=${PLAY_TAU:-0.015}
+# SP_BIN / SP_FLAGS: self-play binary dir and extra search flags (e.g. "--stop-k 1.5 --frontier 1").
 PY=.venv/bin/python CHAMP=models/${OUT}_champ.pt STATE=logs/$OUT.state PROGRESS=logs/${OUT}_progress.tsv
 REF=models/az_seq_group.pt
 # Games played at once shrink as the looks grow (the user asked for it after the laptop went down at
@@ -103,7 +104,7 @@ while :; do
   d=data/${OUT}_gen$g m=models/${OUT}_gen$g.pt
   echo "######## $OUT generation $g, $games games, $SIMS looks, $misses without progress  $(date '+%F %T')"
   began=$SECONDS more_looks=-
-  bin/az_selfplay --games "$games" --sims "$SIMS" --depth2 1 --blocks 1 --broad 1 $(search "$SIMS") --seed $((SEED + 20000 + g)) --model "$CHAMP" --play-tau "$PLAY_TAU" \
+  ${SP_BIN:-bin}/az_selfplay --games "$games" --sims "$SIMS" --depth2 1 --blocks 1 --broad 1 $(search "$SIMS") ${SP_FLAGS:-} --seed $((SEED + 20000 + g)) --model "$CHAMP" --play-tau "$PLAY_TAU" \
     --player-out ${d}_player.parquet --opp-out ${d}_opp.parquet --games-out ${d}_games.parquet \
     --stats-out ${d}_stats.parquet || { echo "ABORT: self-play failed"; exit 1; }
   # Nothing is on the table at the start of a game, so nobody may open with a pass.
