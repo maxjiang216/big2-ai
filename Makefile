@@ -787,3 +787,13 @@ $(BIN_DIR)/fanout_size: $(CORE_OBJS) $(BUILD_DIR)/src/players/typed_search/move_
 	$(CXX) $(CXXFLAGS) -o $@ $^ $(LDFLAGS)
 
 fanout_size: dirs $(BIN_DIR)/fanout_size
+
+# bin/endgame_check — EndgameTree vs a plain recursion under a fake net (torch-free)
+$(BUILD_DIR)/research/endgame_check.o: research/endgame_check.cpp | dirs
+	@mkdir -p $(BUILD_DIR)/research
+	$(CXX) $(CXXFLAGS) $(DEPFLAGS) $(INCLUDES) -c $< -o $@
+
+$(BIN_DIR)/endgame_check: $(CORE_OBJS) $(BUILD_DIR)/src/players/typed_search/move_grouping.o $(BUILD_DIR)/src/players/az_search/az_search.o $(BUILD_DIR)/research/endgame_check.o
+	$(CXX) $(CXXFLAGS) -o $@ $^ $(LDFLAGS)
+
+endgame_check: dirs $(BIN_DIR)/endgame_check

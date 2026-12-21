@@ -2,6 +2,7 @@
 
 #include "considered_moves.h"
 #include "features.h"
+#include "opp1_solver.h"
 #include "series.h"
 #include "typed_search/move_grouping.h"
 
@@ -618,7 +619,7 @@ Edge *Search::pick_reply(const std::vector<Edge *> &es, double &w) const {
   }
   auto key = [](int move_id) {
     const Move m(move_id);
-    const int band = m.rank <= 4 ? 0 : m.rank <= 8 ? 1 : 2;  // 3-7, 8-J, Q-2
+    const int band = m.rank <= 7 ? 0 : m.rank <= 11 ? 1 : 2;  // rank is the face: 3-7, 8-J, Q-2
     return static_cast<int>(m.combination) * 4 + band;
   };
   std::vector<std::pair<int, std::vector<Edge *>>> groups;
@@ -672,6 +673,9 @@ Edge *Search::select_flip() {
 }
 
 bool Search::wants_more(int looks) {
+  if (eg_state_ == 0) eg_state_ = try_endgame() ? (eg_.requests().empty() ? 3 : 2) : 1;
+  if (eg_state_ == 2 || eg_state_ == 4) return true;
+  if (eg_state_ == 3) return false;
   if (settled_) return false;
   if (looks < cfg_.sims) return true;
   // Moves that wake up late in the second phase do not extend the budget.
@@ -820,6 +824,10 @@ std::vector<EvalFeatures> Search::select_looks() {
   std::vector<EvalFeatures> out;
   batch_.clear();
   batch_paths_.clear();
+  if (eg_state_ == 2) {
+    eg_state_ = 4;
+    return eg_.requests();
+  }
   if (cfg_.depth2 && cfg_.blocks && root_->expanded && !root_->terminal) {
     path_.assign(1, root_);
     path_tokens_.clear();
@@ -895,6 +903,11 @@ std::vector<EvalFeatures> Search::select_looks() {
 }
 
 void Search::apply_looks(const std::vector<NetEval> &answers) {
+  if (eg_state_ == 4) {
+    eg_.apply(answers);
+    eg_state_ = 3;
+    return;
+  }
   if (batch_.empty()) { apply_eval(answers.at(0)); return; }
   for (std::size_t i = 0; i < batch_.size(); ++i) {
     const Node *parent = batch_paths_.empty() ? path_.back() : batch_paths_[i].back();
@@ -1189,6 +1202,7 @@ void Search::advance_root(const SearchState &true_next,
   settled_ = false;
   looks_ = 0;
   phase1_looks_ = -1;
+  eg_state_ = 0;
 
   // Walk the real-game move suffix down the tree. Phase 1: match only (no
   // mutation), so any divergence can fall back to a clean full reset.
@@ -1252,6 +1266,7 @@ void Search::release(Node *start) {
 }
 
 int Search::best_move() const {
+  if (eg_state_ == 3) return eg_.best_move();
   if (root_->forced_win_move != -1) return root_->forced_win_move;
   if (cfg_.depth2) {
     const Edge *top = nullptr;
@@ -1328,5 +1343,245 @@ std::vector<std::pair<int, long>> Search::root_prior() const {
   }
   return out;
 }
+
+}  // namespace az_search
+
+// ---------------------------------------------------------------------------
+// Exact single-game endgame
+// ---------------------------------------------------------------------------
+
+namespace az_search {
+
+std::atomic<long> g_eg_solved{0}, g_eg_fallback{0}, g_eg_calls{0};
+
+bool Search::try_endgame() {
+  if (cfg_.endgame <= 0 || cfg_.series || root_->terminal) return false;
+  const SearchState &st = root_->st;
+  if (hand_size(st.our_hand) + 2 * st.opp_size > cfg_.endgame) return false;
+  if (!eg_.build(st, cfg_.endgame_nodes, cfg_.endgame_calls)) {
+    ++g_eg_fallback;
+    return false;
+  }
+  ++g_eg_solved;
+  g_eg_calls += (long)eg_.requests().size();
+  if (eg_.requests().empty()) eg_.apply({});
+  return true;
+}
+
+namespace {
+
+const SeriesTable kNoSeries{};
+
+// Chance of each rank for the opponent's last card: in proportion to the cards it
+// could hold, at most rank `xmax` (it passed on our single of that rank).
+opp1::Belief opp1_belief(const SearchState &st, int xmax) {
+  const auto om = opp_max_counts(st.our_hand, st.discard);
+  opp1::Belief b{};
+  for (int pass = 0; pass < 2; ++pass) {
+    double tot = 0.0;
+    for (int r = 0; r < 13; ++r) {
+      b[r] = (pass == 1 || r <= xmax) ? std::max(0, om[r]) : 0.0;
+      tot += b[r];
+    }
+    if (tot > 0.0) {
+      for (double &x : b) x /= tot;
+      return b;
+    }
+  }
+  return b;
+}
+
+float opp1_lead_value(const SearchState &st, const opp1::Belief &b) {
+  double best = 0.0;
+  for (const auto &p : opp1::enumerate_plans(st.our_hand))
+    best = std::max(best, opp1::ev(p, b, kNoSeries, st.my_pts, st.opp_pts));
+  return (float)best;
+}
+
+EvalFeatures eg_features(const SearchState &st, const std::vector<int> &path) {
+  EvalFeatures f{};
+  f.hand = st.our_hand;
+  f.opp_max = opp_max_counts(st.our_hand, st.discard);
+  f.trick = trick_counts(st.last_move);
+  f.opp_size = st.opp_size;
+  f.our_size = hand_size(st.our_hand);
+  f.owner_to_move = (st.side == kUs);
+  f.my_pts = st.my_pts;
+  f.opp_pts = st.opp_pts;
+  f.path_tokens = path;
+  return f;
+}
+
+}  // namespace
+
+bool EndgameTree::build(const SearchState &root, long node_cap, int call_cap) {
+  nodes_.clear();
+  req_nodes_.clear();
+  req_feats_.clear();
+  visits_ = 0;
+  node_cap_ = node_cap;
+  over_ = false;
+  root_move_ = -1;
+  nodes_.push_back(EgNode{});
+  nodes_[0].st = root;
+  visit(0, true);
+  if (over_) return false;
+  std::vector<int> path;
+  collect(0, path);
+  return (int)req_nodes_.size() <= call_cap;
+}
+
+void EndgameTree::visit(int idx, bool root) {
+  if (++visits_ > 10 * node_cap_) { over_ = true; return; }
+  const SearchState st = nodes_[idx].st;
+  const int xmax = nodes_[idx].xmax;
+  auto set = [&](float v) { nodes_[idx].known = true; nodes_[idx].value = v; };
+  if (hand_size(st.our_hand) == 0) return set(1.0f);
+  if (st.opp_size == 0) return set(0.0f);
+  if (st.side == kUs && st.last_move == kPASS && st.opp_size == 1) {
+    const opp1::Belief b = opp1_belief(st, xmax);
+    if (root) {
+      const auto sol = opp1::solve_lead(st.our_hand, b, kNoSeries, st.my_pts, st.opp_pts);
+      if (!sol.moves.empty()) root_move_ = sol.moves[0];
+    }
+    if (!root || root_move_ != -1) return set(opp1_lead_value(st, b));
+  }
+  const Move last(st.last_move);
+  const std::vector<int> moves = st.side == kUs
+      ? compute_legal_moves(st.our_hand, last)
+      : compute_possible_moves(st.our_hand, st.discard, st.opp_size, last, false);
+  const int first = (int)nodes_.size(), count = (int)moves.size();
+  if (first + count > node_cap_) { over_ = true; return; }
+  const bool opp1_node = st.side != kUs && st.opp_size == 1;
+  for (int m : moves) {
+    EgNode c;
+    c.st = az_transition(st, m);
+    normalize_forced_pass(c.st);
+    c.fused = m != kPASS && c.st.side == st.side;
+    c.move = m;
+    c.xmax = (std::int8_t)xmax;
+    if (opp1_node && m == kPASS && st.last_move != kPASS)
+      c.xmax = (std::int8_t)std::min(xmax, last.rank - 3);  // it holds no single above ours
+    nodes_.push_back(c);
+  }
+  nodes_[idx].first = first;
+  nodes_[idx].count = count;
+  if (opp1_node) {  // the reply is the last card itself (or a pass when it is lower)
+    const opp1::Belief b = opp1_belief(st, xmax);
+    double sum = 0.0;
+    for (int i = 0; i < count; ++i) {
+      EgNode &c = nodes_[first + i];
+      double p = 0.0;
+      if (c.move == kPASS) {
+        for (int r = 0; r <= last.rank - 3 && r < 13; ++r) p += b[r];  // rank: 3..15
+      } else {
+        p = b[Move(c.move).rank - 3];
+      }
+      c.prior = (float)p;
+      sum += p;
+    }
+    for (int i = 0; i < count; ++i)
+      nodes_[first + i].prior = sum > 0.0 ? (float)(nodes_[first + i].prior / sum) : 1.0f / count;
+  }
+  bool all_known = true, all_same = true, any_win = false;
+  float best = -1.0f, v0 = -1.0f;
+  for (int i = 0; i < count; ++i) {
+    const std::size_t mark = nodes_.size();
+    visit(first + i, false);
+    if (over_) return;
+    EgNode &c = nodes_[first + i];
+    if (c.known) {
+      nodes_.resize(mark);  // its subtree is no longer needed
+      c.first = -1;
+      c.count = 0;
+      if (v0 < 0.0f) v0 = c.value;
+      all_same &= c.value == v0;
+      best = std::max(best, c.value);
+      any_win |= st.side == kUs && c.value >= 1.0f;
+    } else {
+      all_known = false;
+    }
+    if (any_win) {  // we play it: the other moves do not matter
+      for (int j = i + 1; j < count; ++j) { nodes_[first + j].known = true; nodes_[first + j].value = 0.0f; }
+      return set(1.0f);
+    }
+  }
+  if (!all_known) return;
+  if (st.side == kUs) return set(best);
+  if (opp1_node) {
+    double v = 0.0;
+    for (int i = 0; i < count; ++i) v += (double)nodes_[first + i].prior * nodes_[first + i].value;
+    return set((float)v);
+  }
+  if (all_same) return set(v0);
+}
+
+void EndgameTree::collect(int idx, std::vector<int> &path) {
+  const EgNode &n = nodes_[idx];
+  if (n.known) return;
+  if (n.st.side != kUs) {
+    req_nodes_.push_back(idx);
+    req_feats_.push_back(eg_features(n.st, path));
+  }
+  for (int i = 0; i < n.count; ++i) {
+    const EgNode &c = nodes_[n.first + i];
+    if (c.known) continue;
+    path.push_back(c.move);
+    if (c.fused) path.push_back(kPASS);
+    collect(n.first + i, path);
+    path.resize(path.size() - (c.fused ? 2 : 1));
+  }
+}
+
+void EndgameTree::apply(const std::vector<NetEval> &answers) {
+  for (std::size_t i = 0; i < req_nodes_.size(); ++i) {
+    const EgNode &n = nodes_[req_nodes_[i]];
+    const float *logits = answers.at(i).behavior.data();
+    // Masked softmax over the possible replies, as Search::expand_opp.
+    std::array<int, AZ_OPP_HEAD_DIM> sharing{};
+    for (int k = 0; k < n.count; ++k) ++sharing[az_opp_head_index(nodes_[n.first + k].move)];
+    float maxl = -1e30f;
+    for (int k = 0; k < n.count; ++k)
+      maxl = std::max(maxl, logits[az_opp_head_index(nodes_[n.first + k].move)]);
+    double sum = 0.0;
+    for (int k = 0; k < n.count; ++k) {
+      EgNode &c = nodes_[n.first + k];
+      const int h = az_opp_head_index(c.move);
+      c.prior = std::exp(logits[h] - maxl) / (float)sharing[h];
+      sum += c.prior;
+    }
+    for (int k = 0; k < n.count; ++k)
+      nodes_[n.first + k].prior = sum > 0.0 ? (float)(nodes_[n.first + k].prior / sum) : 1.0f / n.count;
+  }
+  eval(0);
+}
+
+float EndgameTree::eval(int idx) {
+  EgNode &n = nodes_[idx];
+  if (n.known || n.count == 0) return n.value;
+  double v = n.st.side == kUs ? -1.0 : 0.0;
+  for (int i = 0; i < n.count; ++i) {
+    const float cv = eval(n.first + i);
+    EgNode &c = nodes_[n.first + i];  // eval may not move nodes_, but stay safe
+    if (n.st.side == kUs) v = std::max(v, (double)cv);
+    else v += (double)c.prior * cv;
+  }
+  nodes_[idx].value = (float)v;
+  return (float)v;
+}
+
+int EndgameTree::best_move() const {
+  if (root_move_ != -1) return root_move_;
+  const EgNode &r = nodes_[0];
+  int best = -1;
+  float bv = -1.0f;
+  for (int i = 0; i < r.count; ++i) {
+    const EgNode &c = nodes_[r.first + i];
+    if (c.value > bv) { bv = c.value; best = c.move; }
+  }
+  return best;
+}
+
+float EndgameTree::value() const { return nodes_.empty() ? 0.0f : nodes_[0].value; }
 
 }  // namespace az_search

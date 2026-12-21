@@ -31,6 +31,7 @@
 #include "util.h"
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <deque>
 #include <optional>
@@ -136,6 +137,14 @@ struct SearchConfig {
   // 3-7 / 8-J / Q-2) by mass / (looks + 1), then a reply inside it; reach counts the
   // class's whole mass. 0: per reply.
   int flip_group = 0;
+  // Single games only: solve the endgame exactly when our cards + 2 * opponent's cards
+  // <= endgame. Every move to the end of the hand; the net is asked only for the reply
+  // chances at opponent positions whose lines do not all end the same way; the opp1
+  // solver values positions where the opponent holds one card. Falls back to the
+  // normal search past endgame_calls net calls or endgame_nodes tree nodes. 0: off.
+  int endgame = 0;
+  int endgame_calls = 600;
+  int endgame_nodes = 200000;
   int reply_group = 8;  // broad: most replies asked for together below the first phase
   // Proven wins (prove_forced_win) at every node of ours: how many moves the
   // opponent could answer a proven line may contain. 0: only unbeatable moves.
@@ -199,6 +208,43 @@ struct Node {
 struct LeafRequest {
   bool needs_eval = false;
   EvalFeatures feat{};  // owner_to_move says which heads the search will read
+};
+
+// Endgame counters over all searches (decisions solved / fallen back, net calls).
+extern std::atomic<long> g_eg_solved, g_eg_fallback, g_eg_calls;
+
+// Exact single-game endgame (SearchConfig::endgame). Built from the cards alone;
+// only unsettled opponent positions need the net (for reply chances).
+class EndgameTree {
+public:
+  // False if the tree or the number of net calls would pass the caps.
+  bool build(const SearchState &root, long node_cap, int call_cap);
+  // Positions to ask the net about (opponent to move), with their paths from the root.
+  const std::vector<EvalFeatures> &requests() const { return req_feats_; }
+  void apply(const std::vector<NetEval> &answers);  // in requests() order
+  int best_move() const;
+  float value() const;
+
+private:
+  struct EgNode {
+    SearchState st;
+    int first = -1, count = 0;  // children: nodes_[first .. first + count)
+    int move = -1;              // move into this node
+    float prior = 0.0f;         // opponent-parent: chance of this reply
+    float value = 0.0f;
+    bool known = false;         // value fixed without the net
+    bool fused = false;         // a forced pass follows the move
+    std::int8_t xmax = 12;      // opponent's last card is at most this rank (opp1)
+  };
+  void visit(int idx, bool root);
+  void collect(int idx, std::vector<int> &path);
+  float eval(int idx);
+  std::vector<EgNode> nodes_;
+  std::vector<int> req_nodes_;
+  std::vector<EvalFeatures> req_feats_;
+  long visits_ = 0, node_cap_ = 0;
+  bool over_ = false;
+  int root_move_ = -1;  // root is an opp1 lead: the solver's move
 };
 
 class Search {
@@ -337,6 +383,10 @@ private:
   std::vector<int> history_;                     // game start -> root (prefix)
   std::vector<int> path_tokens_;                 // root -> current leaf tokens
   int looks_ = 0;                                // selections since advance_root
+  // endgame: 0 not tried yet this decision, 1 normal search, 2 asking, 3 solved.
+  int eg_state_ = 0;
+  EndgameTree eg_;
+  bool try_endgame();
   int phase1_looks_ = -1;                        // looks_ when phase 2 first began
 };
 
