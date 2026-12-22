@@ -255,7 +255,7 @@ function showHints() {
     row.onpointerleave = () => { hoveredHint = null; previewHint(); };
     row.onfocus = () => { focusedHint = candidate.moveId; previewHint(); };
     row.onblur = () => { focusedHint = null; previewHint(); };
-    const value = candidate.checked ? candidate.value ?? (i === 0 ? hintInfo.value : null) : null;
+    const value = candidate.value ?? (candidate.checked && i === 0 ? hintInfo.value : null);
     const rank = document.createElement('span');
     rank.className = 'engine-rank';
     rank.textContent = (i + 1) + '.';
@@ -263,8 +263,9 @@ function showHints() {
     move.textContent = moveNotation(Big2.move(candidate.moveId));
     const chance = document.createElement('span');
     chance.className = 'engine-chance';
-    chance.textContent = value === null ? 'Unchecked' : (100 * value).toFixed(1) + '%';
-    if (value === null) chance.title = 'The engine has not fully checked the replies to this move.';
+    chance.textContent = value == null ? '—' :
+      (candidate.checked ? '' : '≈') + (100 * value).toFixed(1) + '%';
+    if (!candidate.checked) chance.title = 'Estimate based on a partial search of replies.';
     row.append(rank, move, chance);
     item.append(row);
     return item;

@@ -145,11 +145,13 @@ function draw() {
     b.onclick = ()=>{ selected=id; $('choice').value=id; draw(); };
     b.setAttribute('aria-pressed',String(selected===id));
     const best = id === info.moveId;
+    const value = c.value ?? (best && c.checked ? info.value : null);
+    const estimate = (value != null && !c.checked ? '≈' : '') + pct(value);
     b.className = best ? 'best' : '';
     const loss = result(p)?.loss;
     const chips = engine.cardsForMove(id).map((n,r)=>('<i>'+rankLabel((r+2)%13+1)+'</i>').repeat(n)).join('');
     b.innerHTML = '<span><small class="engine-rank">'+(rank+1)+'.</small> '+label(id)+'<small>'+chips+'</small></span>'+
-      '<span class="engine-chance">'+pct(c.checked ? (c.value ?? (best ? info.value : null)) : null)+'<small>'+c.visits+' looks</small></span>'+
+      '<span class="engine-chance">'+estimate+'<small>'+c.visits+' looks</small></span>'+
       '<span>'+(best?'★ Best ':'')+(id===p.moveId?'Played '+(loss==null?'':'−'+(loss*100).toFixed(2)+' pp'):'')+
       '<small>'+(c.omitted?'Unsearched':c.checked?'Checked':'Partial')+'</small></span>';
   });
