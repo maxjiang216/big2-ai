@@ -32,7 +32,10 @@ if not a.model:
     row = np.full(g.game_id.max() + 1, -1)
     row[g.game_id] = i
     for kind in ("player", "opp"):
-        t = pq.read_table(f"{a.data}_{kind}.parquet", columns=["game_id", "owner_seat", "value", "margin"]).to_pandas()
+        t = pq.read_table(
+            f"{a.data}_{kind}.parquet",
+            columns=["game_id", "owner_seat", "value", "margin"],
+        ).to_pandas()
         r = row[t.game_id]
         won = t.owner_seat.to_numpy() == w[r]
         bad = np.abs(t.value.to_numpy() - np.where(won, value[r], 1 - value[r])) > 1e-4
@@ -44,9 +47,11 @@ if not a.model:
     reach = np.ones((N, N), bool)
     reach[0] = False
     reach[0, 0] = True
-    print(f"[check] {len(g)} hands, labels match the table; hands per score: least {n[reach].min():.0f}, "
-          f"median {np.median(n[reach]):.0f}, 0-0 {n[0, 0]:.0f}; cards left {g.loser_cards.mean():.2f}, "
-          f"13+ {np.mean(g.loser_cards >= 13):.3f}")
+    print(
+        f"[check] {len(g)} hands, labels match the table; hands per score: least {n[reach].min():.0f}, "
+        f"median {np.median(n[reach]):.0f}, 0-0 {n[0, 0]:.0f}; cards left {g.loser_cards.mean():.2f}, "
+        f"13+ {np.mean(g.loser_cards >= 13):.3f}"
+    )
     sys.exit()
 
 from nn.dataset_seq import make_seq_split
@@ -57,8 +62,15 @@ from nn.train_az_seq import _gather_h
 dev = "cuda" if torch.cuda.is_available() else "cpu"
 model = torch.jit.load(a.model, map_location=dev).eval()
 C = load_compose_matrix().to(dev)
-tl, _ = make_seq_split([(f"{a.data}_games.parquet", f"{a.data}_player.parquet", f"{a.data}_opp.parquet")],
-                       2048, dev, val_frac=0.0, seed=0, validate=False, series_v=None)
+tl, _ = make_seq_split(
+    [(f"{a.data}_games.parquet", f"{a.data}_player.parquet", f"{a.data}_opp.parquet")],
+    2048,
+    dev,
+    val_frac=0.0,
+    seed=0,
+    validate=False,
+    series_v=None,
+)
 b = next(iter(tl))
 with torch.no_grad():
     H = model.forward_full(b["tokens"])
@@ -68,17 +80,41 @@ with torch.no_grad():
     def run(x, y):
         k = len(h)
         c = lambda z: torch.full((k,), float(z), device=dev)
-        v, pol, *_ = model.readout(h, b["p_hand"], b["p_opp"], b["p_osz"], b["p_usz"], c(1), c(x / 50), c(y / 50))
+        v, pol, *_ = model.readout(
+            h,
+            b["p_hand"],
+            b["p_opp"],
+            b["p_osz"],
+            b["p_usz"],
+            c(1),
+            c(x / 50),
+            c(y / 50),
+        )
         return v, masked_log_softmax(pol @ C.t(), b["p_mask"])
 
-    grid = [(0, 0), (10, 10), (25, 5), (5, 25), (25, 25), (45, 5), (5, 45), (40, 40), (45, 30), (30, 45), (49, 49)]
+    grid = [
+        (0, 0),
+        (10, 10),
+        (25, 5),
+        (5, 25),
+        (25, 25),
+        (45, 5),
+        (5, 45),
+        (40, 40),
+        (45, 30),
+        (30, 45),
+        (49, 49),
+    ]
     v0, l0 = run(49, 49)
     net, tab = [], []
     print("score    net   table  moves changed vs 49-49")
     for x, y in grid:
         v, l = run(x, y)
-        net.append(v[first].mean().item()); tab.append(V[x, y])
-        print(f"{x:2d}-{y:<2d}   {net[-1]:.3f}  {tab[-1]:.3f}  {(l.argmax(1) != l0.argmax(1)).float().mean().item():.3f}")
+        net.append(v[first].mean().item())
+        tab.append(V[x, y])
+        print(
+            f"{x:2d}-{y:<2d}   {net[-1]:.3f}  {tab[-1]:.3f}  {(l.argmax(1) != l0.argmax(1)).float().mean().item():.3f}"
+        )
 err, r = np.abs(np.array(net) - tab).mean(), np.corrcoef(net, tab)[0, 1]
 print(f"[check] {a.model}: mean difference {err:.3f}, correlation {r:.3f}")
 if r < 0.95 or err > 0.06:

@@ -18,7 +18,9 @@ from analysis.series_table import N, after_win, read
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--table", required=True)
-ap.add_argument("--data", required=True, help="prefix of _games, _player and _opp.parquet")
+ap.add_argument(
+    "--data", required=True, help="prefix of _games, _player and _opp.parquet"
+)
 ap.add_argument("--out", required=True)
 ap.add_argument("--init")
 ap.add_argument("--init-out")
@@ -39,7 +41,9 @@ opener, other = scores[pick].T
 first, win = g.first_player.to_numpy(), g.winner.to_numpy()
 pts = np.where(first[:, None] == np.arange(2), opener[:, None], other[:, None])
 i = np.arange(n)
-value = after_win(V, pts[i, win], pts[i, 1 - win], g.loser_cards.to_numpy())  # the winner's
+value = after_win(
+    V, pts[i, win], pts[i, 1 - win], g.loser_cards.to_numpy()
+)  # the winner's
 
 
 def put(t, name, x):
@@ -56,8 +60,13 @@ for kind in ("player", "opp"):
     r = row[t.column("game_id").to_numpy()]
     assert (r >= 0).all()
     won = t.column("owner_seat").to_numpy() == win[r]
-    assert (won == (t.column("value").to_numpy() == 1.0)).all(), "labels disagree with the winner"
-    pq.write_table(put(t, "value", np.where(won, value[r], 1 - value[r]).astype(np.float32)), f"{a.out}_{kind}.parquet")
+    assert (
+        won == (t.column("value").to_numpy() == 1.0)
+    ).all(), "labels disagree with the winner"
+    pq.write_table(
+        put(t, "value", np.where(won, value[r], 1 - value[r]).astype(np.float32)),
+        f"{a.out}_{kind}.parquet",
+    )
 print(f"[relabel] {n} hands -> {a.out}, {len(set(pick))} scores")
 
 if a.init:
@@ -68,7 +77,10 @@ if a.init:
     key = next(k for k in w if k.endswith("size_embed.weight"))
     W, b = w[key], w[key.replace("weight", "bias")]
     with torch.no_grad():
-        new = torch.randn(W.shape[0], 2, generator=torch.Generator().manual_seed(1)) * 0.25
+        new = (
+            torch.randn(W.shape[0], 2, generator=torch.Generator().manual_seed(1))
+            * 0.25
+        )
         b += ((W[:, 3:] - new) * 49 / 50).sum(1)
         W[:, 3:] = new
     m.save(a.init_out)

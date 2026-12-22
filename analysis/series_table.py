@@ -32,7 +32,9 @@ def load(paths):
     cards, 16-31 it loses with 1-16 cards."""
     out = []
     for p in paths:
-        t = pq.read_table(p, columns=["first_player", "winner", "loser_cards", "pts0", "pts1"]).to_pandas()
+        t = pq.read_table(
+            p, columns=["first_player", "winner", "loser_cards", "pts0", "pts1"]
+        ).to_pandas()
         pts = t[["pts0", "pts1"]].to_numpy()
         i, first = np.arange(len(t)), t.first_player.to_numpy()
         res = t.loser_cards.to_numpy() - 1 + 16 * (t.winner.to_numpy() != first)
@@ -72,7 +74,9 @@ def choose(h, seed=0):
         for trust in (100, 400, 1600):
             d = np.log(np.maximum(model(train, width, trust)[at], 1e-9)) - base
             z = d.mean() / (d.std() / len(d) ** 0.5)
-            print(f"  width {width:2d} trust {trust:4d}: {1000 * d.mean():+.2f} millinats per hand (z {z:+.1f})")
+            print(
+                f"  width {width:2d} trust {trust:4d}: {1000 * d.mean():+.2f} millinats per hand (z {z:+.1f})"
+            )
             if z > 2 and d.mean() > best:
                 best, pick = d.mean(), (width, trust)
     return pick
@@ -82,7 +86,11 @@ def solve(P):
     """V and the expected number of hands per series that start at each score."""
     V, nat = np.zeros((N, N)), np.zeros((N, N))
     nat[0, 0] = 1.0
-    order = [(a, s - a) for s in range(2 * N - 1) for a in range(max(0, s - N + 1), min(s, N - 1) + 1)]
+    order = [
+        (a, s - a)
+        for s in range(2 * N - 1)
+        for a in range(max(0, s - N + 1), min(s, N - 1) + 1)
+    ]
     for a, b in reversed(order):
         v = 0.0
         for k, p in enumerate(POINTS):
@@ -131,14 +139,22 @@ def main():
     V, nat = solve(model(counts(h), width, trust))
     M = monotone(V)
     fix = np.abs(M - V).max()
-    how = "one distribution for all scores" if width is None else f"nearby hands (width {width}, trust {trust})"
-    print(f"[table] {len(h)} hands, {how}; V(0,0) {M[0, 0]:.4f}, {nat.sum():.2f} hands per series, "
-          f"opener wins {np.mean(h[:, 2] < 16):.4f}, largest monotone correction {fix:.4f}")
+    how = (
+        "one distribution for all scores"
+        if width is None
+        else f"nearby hands (width {width}, trust {trust})"
+    )
+    print(
+        f"[table] {len(h)} hands, {how}; V(0,0) {M[0, 0]:.4f}, {nat.sum():.2f} hands per series, "
+        f"opener wins {np.mean(h[:, 2] < 16):.4f}, largest monotone correction {fix:.4f}"
+    )
     assert (np.diff(M, axis=0) >= 0).all() and (np.diff(M, axis=1) <= 0).all()
     if fix > 0.03:
         sys.exit("[table] the table is far from monotone: a bug or too few hands")
     with open(a.out, "w") as f:
-        f.write(f"# {how}; {len(h)} hands from {' '.join(a.games)}\na,b,v,natural_freq\n")
+        f.write(
+            f"# {how}; {len(h)} hands from {' '.join(a.games)}\na,b,v,natural_freq\n"
+        )
         for i in range(N):
             for j in range(N):
                 f.write(f"{i},{j},{M[i, j]:.6f},{nat[i, j]:.8f}\n")
