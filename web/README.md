@@ -118,7 +118,7 @@ used and can be deleted to slim the deploy.
 
 Run `python3 -m http.server 8000` from this directory and open
 [Hand analysis](http://localhost:8000/analysis.html). Drop a Replay JSON save or use
-the file picker. **Analyse** after a game opens the same board in the same tab with
+the file picker. **Analyse** after a game opens the board inside the game page with
 the hand copied through session storage. Searches run locally in the analysis page’s
 own worker. The game and its after-hand simulation keep their own queue.
 
@@ -152,3 +152,18 @@ Expand **Hand outcomes and points** for the best or selected move's hand win/los
 range, resolved score probabilities and expected net points range. These use
 the explored tree and its reply probabilities. Unresolved branches are shown
 separately because the series net does not predict a score distribution.
+
+## Play and review layout
+
+Start a single game or series from the left sidebar. The engine and compact
+move record are on the right. The engine switch starts off. During play it
+shows a configurable number of recommendations for your turn, using only your
+hand and public information. The live hint worker has its own queue.
+
+After the hand, **Analyse** opens whole-hand review in the board area. A move
+record entry opens review at that position. **Auto-analyse finished hands**
+starts the same review automatically. Completed live hints can fill in review
+positions when they cover the actual move. **Back to game** restores the
+finished board and its series state. In the move record, repeated ranks denote
+multiple cards, T denotes ten and a dash denotes a pass. Variations have a
+branch marker and a return control.

@@ -1,3 +1,4 @@
+import { moveNotation } from './move-record.js';
 import engine from './ai.js';
 import { moveLabel, requestForPly, cardCounts } from './replay.js';
 import { mostLikelyHand } from './belief.js';
@@ -14,7 +15,10 @@ const button = (title, click) => {
   b.onclick = click;
   return b;
 };
-let main = [], branches = [], current, side = 'player', running = true;
+const launch = new URLSearchParams(location.hash.slice(1));
+const embedded = launch.get('embed') === '1';
+if (embedded) document.body.classList.add('embedded-analysis');
+let main = [], branches = [], current, side = 'player', running = launch.get('engine') === '1';
 let job, reviewing = false, generation = 0, all = false, selected, order = [];
 const moves = $('moves');
 const chance = p => p.info ? perspective(p.info.value,p.who,side) : null;
@@ -49,7 +53,8 @@ function record() {
 function updateRecord(p) {
   const mark = result(p)?.mark;
   p.entry.textContent = p.prefix + (p.winner ? seat(p.winner)+' won' :
-    seat(p.who)+' · '+(p.moveId == null ? 'Choose' : label(p.moveId))) + (mark ? ' · '+mark : '');
+    seat(p.who)+' · '+(p.moveId == null ? 'Choose' : moveNotation(engine.move(p.moveId)))) + (mark ? ' · '+mark : '');
+  p.entry.title = p.moveId == null ? p.entry.textContent : label(p.moveId);
   p.entry.setAttribute('aria-current',String(p === current));
   if (p.bar) {
     const v = chance(p);
@@ -89,6 +94,7 @@ function draw() {
   document.querySelector('meter').value = chance(p) ?? .5;
   document.querySelector('meter').hidden = !info;
   $('toggle').checked = running;
+  $('engine-results').hidden = !running;
   $('toggle').disabled = !!p.winner || reviewing;
   $('review').textContent = reviewing ? 'Cancel review · '+reviewing : 'Review whole hand';
   $('turn').textContent = p.winner ? seat(p.winner)+' won' : seat(p.who)+' to play · '+objective(p);
@@ -104,7 +110,8 @@ function draw() {
   }
   list.sort((a,b)=>
     (b.moveId===info.moveId)-(a.moveId===info.moveId) || b.checked-a.checked || b.value-a.value);
-  const ids = list.slice(0,all?list.length:5).map(c=>c.moveId);
+  const top = Math.min(20, Math.max(1, Math.trunc(Number($('top-moves').value)) || 5));
+  const ids = list.slice(0, all ? list.length : top).map(c=>c.moveId);
   if (list.some(c=>c.moveId===p.moveId) && !ids.includes(p.moveId)) ids.push(p.moveId);
   // Keep targets in place during pointer and keyboard interaction.
   if (!order.length || !(moves.matches(':hover') || moves.contains(document.activeElement))) order = ids;
@@ -125,8 +132,8 @@ function draw() {
       '<span>'+(best?'★ Best ':'')+(id===p.moveId?'Played '+(loss==null?'':'−'+(loss*100).toFixed(2)+' pp'):'')+
       '<small>'+(c.omitted?'Unsearched':c.checked?'Checked':'Partial')+'</small></span>';
   });
-  $('more').hidden = list.length <= 5;
-  $('more').textContent = all ? 'Top five' : 'Show all ('+list.length+')';
+  $('more').hidden = list.length <= top;
+  $('more').textContent = all ? 'Top ' + top : 'Show all ('+list.length+')';
   const c = list.find(x=>x.moveId===selected);
   $('detail').innerHTML = c ? '<strong>'+label(selected)+' · likely replies</strong><br>'+
     (c.replies.slice(0,5).map(r=>label(r.moveId)+(r.members.length>1?' or similar':'')+' '+pct(r.prob)).join(' · ') || 'No replies recorded')+
@@ -176,6 +183,7 @@ async function search(whole=false) {
         drawHands(p);
       }
       if (!whole && (!running || p.done)) return;
+      if (whole && p.reviewed) continue;
       const publish = info => {
         if (token !== generation || (p.info && p.info.looks > info.looks)) return;
         p.info = info;
@@ -192,6 +200,7 @@ async function search(whole=false) {
       const info = await job;
       if (token !== generation) return;
       if (!whole) { p.done = true; p.capped = info.capped; }
+      if (whole) p.reviewed = true;
       publish(info);
       if (!whole && current === p) draw();
     }
@@ -205,7 +214,7 @@ async function search(whole=false) {
   }
 }
 
-function go(p) {
+function go(p, startSearch = true) {
   if (!p) return;
   const old = current;
   current = p;
@@ -225,7 +234,7 @@ function go(p) {
   if (p.entry.offsetTop < box.scrollTop ||
       p.entry.offsetTop + p.entry.offsetHeight > box.scrollTop + box.clientHeight)
     box.scrollTop = p.entry.offsetTop;
-  if (!reviewing) search();
+  if (startSearch && !reviewing) search();
 }
 
 $('try').onclick = ()=>{
@@ -254,6 +263,7 @@ $('flip').onclick = ()=>{
   main.forEach(updateRecord);
   draw();
 };
+$('top-moves').onchange = ()=>{ order=[]; draw(); };
 $('more').onclick = ()=>{ all=!all; order=[]; draw(); };
 $('toggle').onclick = ()=>{ running=!running; search(); };
 function changeLimit() {
@@ -272,20 +282,31 @@ document.addEventListener('keydown',e=>{
 
 const ready = engine.init();
 ready.then(()=>{ $('error').textContent=''; }, e=>{ $('error').textContent='Engine unavailable · '+e.message; });
-async function openHand(source) {
+async function openHand(source, { index = 0, whole = false, trusted = false } = {}) {
   try {
     await ready;
-    const rows = loadHand(JSON.parse(await source),engine).map(node);
+    const data = JSON.parse(await source);
+    const rows = loadHand(data,engine).map(node);
+    if (trusted) rows.forEach((p, i) => {
+      const cached = data.cached?.[i];
+      if (!cached) return;
+      const actual = cached.candidates.find(c => c.moveId === p.moveId);
+      if (p.options.length === 1 || (actual?.checked && cached.looks >= 500)) {
+        p.info = cached;
+        p.reviewed = true;
+      }
+    });
     stop();
     current = rows[0];
     main = rows;
     branches = [];
-    running = true;
+    running = trusted && launch.get('engine') === '1';
     rows.forEach((p,i)=>{ p.prev=rows[i-1]; p.next=rows[i+1]; });
     $('error').textContent='';
     document.querySelector('main').hidden=false;
     record();
-    go(current);
+    go(rows[index] ?? current, !whole);
+    if (whole) search(true);
   } catch(e) { $('error').textContent='Cannot open hand · '+e.message; }
 }
 $('file').onchange = e=>{ if (e.target.files.length) openHand(e.target.files[0].text()); };
@@ -294,4 +315,9 @@ document.addEventListener('drop',e=>{
   e.preventDefault();
   if (e.dataTransfer.files.length) openHand(e.dataTransfer.files[0].text());
 });
-if (location.hash==='#last') openHand(sessionStorage.getItem('analysis'));
+if (embedded) $('top-moves').value = launch.get('top') || '5';
+if (location.hash === '#last' || launch.get('source') === 'last') {
+  openHand(sessionStorage.getItem('analysis'), {
+    index: Number(launch.get('index')) || 0, whole: launch.get('whole') === '1', trusted: true,
+  });
+}

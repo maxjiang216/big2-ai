@@ -22,7 +22,7 @@ const popup = () => byId.get('overlay-content').html;
 const RANKS = [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 1, 2];
 
 // ─── Which net plays ────────────────────────────────────────────────────────
-await until(() => byId.has('series-btn') && byId.has('single-btn'), 'the menu');
+await until(() => !byId.get('start-series').disabled && !byId.get('start-single').disabled && text('turn-indicator') === 'Choose a game', 'the menu');
 const base = { hand: [1, 2, 1, 1, 2, 1, 1, 1, 1, 2, 1, 1, 1], discard: new Array(13).fill(0), oppCount: 16, lastMove: 0, history: [] };
 const ask = (o) => real({ ...base, ...o, sims: 60, timeMs: 1e6 });
 const [single, junk, even, last, close, unscored] = [
@@ -66,7 +66,12 @@ async function playHand() {
 }
 const points = (n) => ({ 13: 20, 14: 30, 15: 40, 16: 50 }[n] ?? n);
 
-byId.get('single-btn').click();
+assert.ok(byId.get('overlay').classes.has('hidden'));
+assert.ok(!byId.get('live-engine').checked);
+const storage = new Map();
+globalThis.sessionStorage = { setItem: (k, v) => storage.set(k, v) };
+byId.get('autoanalyse').checked = true;
+byId.get('start-single').click();
 assert.equal(text('series-status'), 'Single games');
 assert.deepEqual(units.map((u) => u.textContent), ['won', 'won']);
 let you = 0, cpu = 0;
@@ -76,6 +81,10 @@ for (let g = 0; g < 2; ++g) {
   if (r.won) ++you; else ++cpu;
   assert.deepEqual([text('player-score'), text('cpu-score')], [you, cpu].map(String));
   assert.match(popup(), /Play Again/);
+  assert.match(byId.get('analysis-frame').src, /whole=1/);
+  assert.ok(JSON.parse(storage.get('analysis')).plies.length);
+  byId.get('close-analysis').click();
+  assert.equal(byId.get('analysis-frame').hidden, true);
   assert.doesNotMatch(popup(), /pts|Points/);
   assert.ok(asked.length && asked.every((a) => a.info.net === 'single' && a.req.mode === 'single'));
   if (g === 0) { byId.get('next-game-btn').click(); }
@@ -84,10 +93,11 @@ await until(() => /the CPU with your cards/.test(popup()), 'the comparison');
 byId.get('replay-btn-over').click();   // the replay opens and draws
 assert.match(byId.get('replay').words(), /chance of winning this hand/);
 assert.doesNotMatch(byId.get('replay').words(), /undefined|NaN/);
+byId.get('autoanalyse').checked = false;
 byId.get('menu-btn').click();
-assert.match(popup(), /Series to 50/);
+assert.equal(text('turn-indicator'), 'Choose a game');
 
-byId.get('series-btn').click();
+byId.get('start-series').click();
 assert.deepEqual([text('player-score'), text('cpu-score')], ['0', '0']);
 assert.deepEqual(units.map((u) => u.textContent), ['pts', 'pts']);
 you = cpu = 0;

@@ -28,17 +28,20 @@
 </div>
 </section>
 <section class="panel">
-<div class="tools"><h2 id="turn"></h2><label class="engine-switch"><input id="toggle" type="checkbox" role="switch" checked> Engine</label></div>
+<div class="tools"><h2 id="turn"></h2><label class="engine-switch"><input id="toggle" type="checkbox" role="switch"> Engine</label></div>
 <details id="settings"><summary>Engine settings</summary>
+<label>Top moves <input id="top-moves" type="number" value="5" min="1" max="20"></label>
 <label>Look limit <input id="look-limit" type="number" value="12000" min="500" max="24000" step="1"></label>
 <label><input id="infinite" type="checkbox"> Infinite</label>
 </details>
 <p id="status"></p>
 <p>Win chances use only what the mover knew. They can jump when seats change. A losing move can still be correct.</p>
+<div id="engine-results">
 <div id="moves"></div>
 <button id="more">Show all</button>
 <div id="detail"></div>
 <details id="outcomes"><summary>Hand outcomes and points</summary><div id="outcome-values"></div></details>
+</div>
 <p>Try any legal move from either hand. Raised cards show the engine’s choice.</p>
 </section>
 </main>

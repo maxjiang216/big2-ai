@@ -1,4 +1,6 @@
 'use strict';
+import { createEngine } from './ai.js';
+import { moveNotation, rankedMoves } from './move-record.js';
 import { createReplay } from './replay.js';
 import { simulateHand, shareAnalyses, handPoints, signedPoints } from './simulate.js';
 import { makeCardEl, rankLabel, suitSymbol } from './cards.js';
@@ -150,7 +152,7 @@ function queueSimulation() {
       console.error(e);
       entry.failed = true;
     }
-    if (!cancelled() && (state.gamePhase === 'gameover' || state.gamePhase === 'series-over'))
+    if (!cancelled() && (state.gamePhase === 'review' || state.gamePhase === 'gameover' || state.gamePhase === 'series-over'))
       renderOverlay();
   });
 }
@@ -225,12 +227,86 @@ function recordPly(who, moveId, played, info) {
     playerPts: state.playerScore,
     cpuPts: state.cpuScore,
     info: info || null,
+    hint: who === 'player' && hintPosition?.key === state.moveHistory.join(',') ? hintInfo : null,
   });
 }
 
-function openAnalysis() {
-  sessionStorage.setItem("analysis", JSON.stringify({ plies: state.plies.map(({info, analyses, belief, ...p}) => p) }));
-  window.location.assign("./analysis.html#last");
+const ui = id => document.getElementById(id);
+let hintEngine, hintReady, hintJob, hintInfo, hintPosition;
+let frameSizeObserver;
+let analysisOpening = 0;
+
+function showHints() {
+  ui('live-engine-panel').hidden = !ui('live-engine').checked;
+  const n = Math.min(20, Math.max(1, Math.trunc(Number(ui('live-top').value)) || 5));
+  ui('live-moves').replaceChildren(...rankedMoves(hintInfo).slice(0, n).map((candidate, i) => {
+    const item = document.createElement('li');
+    const value = candidate.checked ? candidate.value ?? (i === 0 ? hintInfo.value : null) : null;
+    item.textContent = moveNotation(Big2.move(candidate.moveId)) + ' · ' +
+      (value === null ? 'unchecked' : (100 * value).toFixed(1) + '%');
+    return item;
+  }));
+}
+
+async function refreshHints() {
+  const enabled = ui('live-engine').checked && state.gamePhase === 'play' && state.turn;
+  const key = enabled ? state.moveHistory.join(',') : null;
+  if (hintPosition?.plies === state.plies && hintPosition.key === key) return;
+  hintJob?.cancel();
+  const position = { plies: state.plies, key };
+  hintPosition = position;
+  hintInfo = null;
+  showHints();
+  ui('live-status').textContent = enabled ? 'Searching your turn…' : 'Available on your turn';
+  if (!enabled) return;
+  try {
+    if (!hintEngine) {
+      hintEngine = createEngine();
+      hintReady = hintEngine.init();
+    }
+    await hintReady;
+    if (hintPosition !== position) return;
+    const req = {
+      hand: countsFromCards(state.player), discard: state.discard.slice(),
+      oppCount: state.cpu.length, lastMove: state.lastMoveId, history: state.moveHistory.slice(),
+      mode: state.mode, myPts: state.playerScore, oppPts: state.cpuScore, whole: true,
+    };
+    hintJob = hintEngine.analyse(req);
+    const info = await hintJob;
+    if (hintPosition !== position) return;
+    hintInfo = info;
+    ui('live-status').textContent = (info.objective === 'series' ? 'Series' : 'Hand') +
+      ' win chance · ' + info.looks + ' looks';
+    showHints();
+  } catch (error) {
+    if (hintPosition === position) ui('live-status').textContent = error.message;
+  }
+}
+
+function closeAnalysis() {
+  frameSizeObserver?.disconnect();
+  const frame = ui('analysis-frame');
+  if (frame.hidden) return;
+  frame.hidden = true;
+  frame.src = 'about:blank';
+  ui('game-board').hidden = false;
+  ui('history-panel').hidden = false;
+  ui('close-analysis').hidden = true;
+}
+
+function openAnalysis(index = 0, whole = true) {
+  const hand = state.plies.map(({info, analyses, belief, hint, ...p}) => p);
+  const cached = state.plies.map(p => p.hint ?? null);
+  sessionStorage.setItem('analysis', JSON.stringify({ plies: hand, cached }));
+  const frame = ui('analysis-frame');
+  frame.src = './analysis.html?review=' + (++analysisOpening) + '#' + new URLSearchParams({
+    source: 'last', embed: '1', index, whole: whole ? '1' : '0',
+    engine: ui('live-engine').checked ? '1' : '0', top: ui('live-top').value || '5',
+  });
+  frame.hidden = false;
+  ui('game-board').hidden = true;
+  ui('history-panel').hidden = true;
+  ui('close-analysis').hidden = false;
 }
 
 function openReplay() {
@@ -343,6 +419,7 @@ function startPonders() {
 
 // Asks the AZ worker (ONNX + MCTS) for the CPU's move and applies it.
 async function cpuChoose() {
+  const hand = state.plies;
   const t0 = performance.now();
   const key = state.moveHistory.join(',');
   let search = ponders.get(key);   // already searched while the player was thinking
@@ -350,9 +427,15 @@ async function cpuChoose() {
   cancelPonders();
   if (search) console.log('[cpu search] reusing the search started during your turn');
   else search = Big2.selectMove(cpuRequest());
-  const info = await search;
+  let info;
+  try { info = await search; }
+  catch (error) {
+    if (hand !== state.plies) return;
+    throw error;
+  }
   const wait = MIN_RESPONSE_MS - (performance.now() - t0);
   if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+  if (hand !== state.plies) return;
   const moveId = info.moveId;
 
   if (moveId === Big2.kPASS || !selectCpuCards(Big2.cardsForMove(moveId))) {
@@ -494,12 +577,16 @@ function renderHistory() {
   const list = document.getElementById('history-list');
   if (!list) return;
   list.innerHTML = '';
-  state.history.forEach(entry => {
-    const div = document.createElement('div');
-    div.className = 'history-entry history-' + entry.who;
-    div.textContent = entry.text;
-    list.appendChild(div);
-  });
+  const complete = !!state.gameResult;
+  for (const [index, ply] of state.plies.entries()) {
+    const move = Big2.move(ply.moveId);
+    const entry = document.createElement('button');
+    entry.className = 'move-entry';
+    entry.textContent = (index + 1) + '. ' + (ply.who === 'player' ? 'You' : 'CPU') + ' ' + moveNotation(move);
+    entry.disabled = !complete;
+    entry.addEventListener('click', () => openAnalysis(index, false));
+    list.appendChild(entry);
+  }
   list.scrollTop = list.scrollHeight;
 }
 
@@ -507,6 +594,11 @@ function renderAll() {
   renderOverlay();
   renderBoard();
   renderHistory();
+  refreshHints();
+  if (state.gamePhase === 'review' && ui('autoanalyse').checked && state.autoReviewed !== state.plies) {
+    state.autoReviewed = state.plies;
+    openAnalysis();
+  }
 }
 
 // ─── Overlay / Menus ──────────────────────────────────────────────────────────
@@ -515,6 +607,7 @@ function renderOverlay() {
   const overlay = document.getElementById('overlay');
   const content = document.getElementById('overlay-content');
 
+  overlay.classList.toggle('sidebar-result', !state.showRules);
   // Rules overlay takes priority and doesn't change gamePhase
   if (state.showRules) {
     overlay.classList.remove('hidden');
@@ -524,7 +617,7 @@ function renderOverlay() {
 
   // During play and the end-of-hand review, the overlay stays out of the way
   // so the board (and final move) is visible.
-  if (state.gamePhase === 'play' || state.gamePhase === 'review') {
+  if (state.gamePhase === 'play' || state.gamePhase === 'menu') {
     overlay.classList.add('hidden');
     return;
   }
@@ -532,22 +625,7 @@ function renderOverlay() {
   overlay.classList.remove('hidden');
   content.innerHTML = '';
 
-  if (state.gamePhase === 'menu') {
-    content.innerHTML = `
-      <h1 class="overlay-title">Big 2</h1>
-      <p class="overlay-sub">Shanghainese card game — 2 players</p>
-      <div class="overlay-btns">
-        <button id="series-btn" class="btn btn-green">Series to 50</button>
-        <button id="single-btn" class="btn btn-green">Single game</button>
-        <button id="rules-btn-menu" class="btn btn-indigo">Rules</button>
-      </div>
-      <p class="overlay-sub menu-note">In a series, the winner of each game scores the cards left in the other hand. In a single game, only winning counts. The CPU plays for whichever you choose.</p>
-    `;
-    document.getElementById('series-btn').addEventListener('click', () => begin('series'));
-    document.getElementById('single-btn').addEventListener('click', () => begin('single'));
-    document.getElementById('rules-btn-menu').addEventListener('click', showRulesOverlay);
-
-  } else if (state.gamePhase === 'gameover') {
+  if (state.gamePhase === 'gameover' || state.gamePhase === 'review') {
     const r = state.gameResult;
     const youWon = r.winner === 'player';
     const single = state.mode === 'single';
@@ -577,7 +655,7 @@ function renderOverlay() {
       </div>
     `;
     document.getElementById('replay-btn-over').addEventListener('click', openReplay);
-    document.getElementById('analysis-btn').addEventListener('click', openAnalysis);
+    document.getElementById('analysis-btn').addEventListener('click', () => openAnalysis());
     document.getElementById('sim-btn')?.addEventListener('click', openSimulation);
     if (r.seriesWon) {
       document.getElementById('series-result-btn').addEventListener('click', () => {
@@ -608,7 +686,7 @@ function renderOverlay() {
       </div>
     `;
     document.getElementById('replay-btn-series').addEventListener('click', openReplay);
-    document.getElementById('analysis-btn').addEventListener('click', openAnalysis);
+    document.getElementById('analysis-btn').addEventListener('click', () => openAnalysis());
     document.getElementById('sim-btn')?.addEventListener('click', openSimulation);
     document.getElementById('new-series-btn').addEventListener('click', () => begin('series'));
     document.getElementById('menu-btn').addEventListener('click', toMenu);
@@ -710,7 +788,9 @@ function hideRulesOverlay() {
 }
 
 function startGame() {
+  closeAnalysis();
   cancelPonders();
+  state.gameResult = null;
   deal();
   state.current     = [];
   state.currType    = [0, 0, 0];
@@ -725,7 +805,7 @@ function startGame() {
   pushHistory('system', state.turn ? 'New hand — your lead.' : 'New hand — CPU leads.');
   renderAll();
   if (!state.turn) {
-    setTimeout(runCpuTurn, 0);
+    scheduleCpuTurn();
   }
 }
 
@@ -746,17 +826,40 @@ function resetScores() {
 }
 
 function toMenu() {
+  closeAnalysis();
+  cancelPonders();
   resetScores();
+  state.plies = [];
+  state.player = [];
+  state.cpu = [];
+  state.current = [];
+  ui('player-hand').replaceChildren();
+  ui('cpu-hand').replaceChildren();
+  ui('current-trick').replaceChildren();
+  ui('turn-indicator').textContent = 'Choose a game';
+  ui('trick-label').textContent = 'Waiting for play';
+  for (const id of ['play-btn', 'pass-btn', 'clear-btn']) ui(id).disabled = true;
+  ui('result-btn').style.display = 'none';
+  ui('replay-btn').style.display = 'none';
   state.gamePhase   = 'menu';
   state.showRules   = false;
   state.history     = [];
   renderAll();
 }
 
+function scheduleCpuTurn() {
+  const hand = state.plies;
+  setTimeout(() => {
+    if (state.plies === hand) runCpuTurn();
+  }, 0);
+}
+
 async function runCpuTurn() {
   // Guard: only run when it's actually the CPU's turn during active play
   if (state.gamePhase !== 'play' || state.turn) return;
+  const hand = state.plies;
   await cpuChoose();
+  if (hand !== state.plies) return;
   renderAll();
   startPonders();
 }
@@ -770,7 +873,7 @@ document.getElementById('play-btn').addEventListener('click', () => {
     playCurrent(true);
     renderAll();
     if (state.gamePhase === 'play') {
-      setTimeout(runCpuTurn, 0);
+      scheduleCpuTurn();
     }
   } else {
     state.invalidMove = true;
@@ -793,7 +896,7 @@ document.getElementById('pass-btn').addEventListener('click', () => {
   state.currType = [0, 0, 0];
   state.turn     = false;
   renderAll();
-  setTimeout(runCpuTurn, 0);
+  scheduleCpuTurn();
 });
 
 document.getElementById('clear-btn').addEventListener('click', () => {
@@ -813,13 +916,29 @@ document.getElementById('result-btn').addEventListener('click', () => {
 
 document.getElementById('replay-btn').addEventListener('click', openReplay);
 
-document.getElementById('history-clear-btn').addEventListener('click', () => {
-  state.history = [];
-  renderHistory();
+ui('start-single').addEventListener('click', () => begin('single'));
+ui('start-series').addEventListener('click', () => begin('series'));
+ui('sidebar-rules').addEventListener('click', showRulesOverlay);
+ui('close-analysis').addEventListener('click', closeAnalysis);
+ui('live-top').addEventListener('change', showHints);
+ui('live-engine').addEventListener('change', () => {
+  showHints();
+  refreshHints();
+});
+ui('analysis-frame').addEventListener('load', () => {
+  frameSizeObserver?.disconnect();
+  const frame = ui('analysis-frame');
+  if (frame.hidden) return;
+  const root = frame.contentDocument.body;
+  frameSizeObserver = new ResizeObserver(() => {
+    frame.style.height = root.scrollHeight + 'px';
+  });
+  frameSizeObserver.observe(root);
 });
 
 document.addEventListener('keydown', e => {
-  if (state.showRules || replay.isOpen()) return;  // replay has its own keys
+  if (state.showRules || replay.isOpen() || !ui('analysis-frame').hidden ||
+      ['BUTTON', 'INPUT', 'SELECT', 'SUMMARY'].includes(e.target?.tagName)) return;  // replay has its own keys
   if (state.gamePhase === 'review' && (e.key === ' ' || e.key === 'Enter')) {
     e.preventDefault();
     document.getElementById('result-btn').click();
@@ -855,5 +974,7 @@ function setLoadingProgress(frac) {
   }
   const loading = document.getElementById('ai-loading');
   if (loading) loading.classList.add('hidden');
-  renderAll();
+  ui('start-single').disabled = false;
+  ui('start-series').disabled = false;
+  toMenu();
 })();

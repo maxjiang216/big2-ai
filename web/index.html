@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Big 2 — play the AI</title>
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="play-layout.css">
 </head>
 <body>
   <nav>
@@ -12,7 +13,17 @@
     <a href="https://github.com/maxjiang216/big2-ai" target="_blank" rel="noopener noreferrer">Big 2 AI (repo)</a>
   </nav>
 
-  <!-- AI loading screen: blocks play until the nets are ready. -->
+  <div id="layout" class="play-layout">
+  <aside id="game-sidebar" aria-label="Game controls">
+    <h1>Big 2</h1>
+    <div class="game-actions">
+      <button id="start-single" class="btn btn-green" disabled>New single game</button>
+      <button id="start-series" class="btn btn-green" disabled>New series</button>
+      <button id="sidebar-rules" class="btn btn-gray">Rules</button>
+    </div>
+    <label><input id="autoanalyse" type="checkbox"> Auto-analyse finished hands</label>
+    <button id="close-analysis" class="btn btn-gray" hidden>Back to game</button>
+  <!-- Loading status lives in the sidebar. -->
   <div id="ai-loading">
     <div class="ai-loading-card">
       <h1>Big 2</h1>
@@ -23,17 +34,18 @@
     </div>
   </div>
 
-  <!-- Overlay: menu / game-over / rules sit on top of the board -->
-  <div id="overlay">
+  <!-- Results render in the sidebar. Rules open as a dialog. -->
+  <div id="overlay" class="hidden">
     <div id="overlay-backdrop"></div>
     <div id="overlay-content"></div>
   </div>
 
+  </aside>
+
   <!-- Post-game replay: filled in by replay.js -->
   <div id="replay" class="hidden" role="dialog" aria-modal="true" aria-label="Hand replay"></div>
 
-  <div id="layout">
-  <!-- Game board (always in DOM; overlay covers it when needed) -->
+  <!-- Live board -->
   <div id="game-board">
     <div id="score-bar">
       <div>CPU: <strong><span id="cpu-score">0</span></strong> <span class="score-unit">pts</span></div>
@@ -66,13 +78,22 @@
     </div>
   </div>
 
-  <aside id="history-panel" aria-label="Game log">
+  <aside id="history-panel" aria-label="Engine and move record">
+    <div class="history-header"><h2>Engine</h2>
+      <label><input id="live-engine" type="checkbox" role="switch"> On</label>
+    </div>
+    <div id="live-engine-panel" hidden>
+      <label>Top moves <input id="live-top" type="number" min="1" max="20" value="5"></label>
+      <p id="live-status"></p>
+      <ol id="live-moves"></ol>
+    </div>
     <div class="history-header">
-      <h2>Game log</h2>
-      <button type="button" id="history-clear-btn" class="btn-history-clear" title="Clear log">Clear</button>
+      <h2>Move record</h2>
+
     </div>
     <div id="history-list" role="log" aria-live="polite" aria-relevant="additions"></div>
   </aside>
+  <iframe id="analysis-frame" title="Hand analysis" hidden></iframe>
   </div>
 
   <script type="module" src="ai.js"></script>

@@ -52,7 +52,12 @@ class El {
 }
 const byId = new Map();
 const page = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
-for (const [, id] of page.matchAll(/id="([^"]+)"/g)) byId.set(id, new El());
+for (const [tag, id] of page.matchAll(/<[^>]*id="([^"]+)"[^>]*>/g)) {
+  const el = new El();
+  el.hidden = /\shidden(?:\s|>)/.test(tag);
+  el.disabled = /\sdisabled(?:\s|>)/.test(tag);
+  byId.set(id, el);
+}
 const units = [new El(), new El()];
 byId.get('replay').classes.add('hidden');
 globalThis.document = {

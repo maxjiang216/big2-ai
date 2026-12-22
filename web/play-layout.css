@@ -1,0 +1,47 @@
+#layout.play-layout {
+  display: grid;
+  grid-template-columns: minmax(170px, 205px) minmax(0, 1fr) minmax(235px, 290px);
+  align-items: start;
+  max-width: 1450px;
+}
+[hidden] {display:none!important}
+#game-sidebar, #history-panel {
+  background: #1f2937;
+  border: 1px solid #374151;
+  border-radius: 12px;
+}
+#game-sidebar {padding: 14px;display:grid;gap:12px}
+#game-sidebar label, #live-engine-panel {font-size:.86rem}
+#game-sidebar input, #history-panel input {accent-color:#22c55e}
+.game-actions {display:grid;gap:8px}
+#history-panel {width:auto}
+#overlay.sidebar-result {display:none}
+#ai-loading {position:static;background:none;display:block}
+#ai-loading .ai-loading-card {padding:8px 0;gap:6px;align-items:stretch}
+#ai-loading h1, #ai-loading .ai-loading-note {display:none}
+#live-engine-panel {padding:10px 14px}
+#live-engine-panel ol {padding-left:1.45rem}
+#live-engine-panel li {padding:3px 0}
+#live-top {width:3.5rem}
+#live-status {color:#d1d5db;margin:6px 0}
+.move-entry {width:100%;padding:5px 8px;text-align:left;color:inherit;background:#111827;border:1px solid #374151;border-radius:5px;font:inherit}
+.move-entry:enabled {cursor:pointer}
+#analysis-frame {grid-column:2 / -1;width:100%;border:0;min-height:540px}
+@media(max-width:1000px) {
+  #layout.play-layout {grid-template-columns:minmax(0,1fr) minmax(210px,32%)}
+  #game-sidebar {grid-column:1 / -1}
+  .game-actions {display:flex;flex-wrap:wrap}
+  #analysis-frame {grid-column:1 / -1}
+}
+@media(max-width:660px) {
+  #layout.play-layout {grid-template-columns:minmax(0,1fr)}
+  #history-panel {max-height:none}
+  #history-list {max-height:230px}
+}
+
+#overlay.sidebar-result:not(.hidden) {display:block;position:static;padding:0}
+#overlay.sidebar-result #overlay-backdrop {display:none}
+#overlay.sidebar-result #overlay-content {width:auto;padding:10px;box-shadow:none;gap:8px}
+#overlay.sidebar-result .overlay-title {font-size:1.2rem}
+#overlay.sidebar-result .overlay-btns .btn {padding:8px;font-size:.8rem}
+#layout.play-layout #result-btn {display:none!important}

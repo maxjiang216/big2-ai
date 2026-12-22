@@ -68,6 +68,11 @@ const open = obj=>get('file').onchange({target:{files:[{text:()=>JSON.stringify(
 open({});
 await until(()=>get('error').textContent.includes('Cannot open'));
 open(data);
+await until(()=>!tags.main.hidden && !get('error').textContent);
+assert.equal(get('toggle').checked,false);
+assert.equal(get('engine-results').hidden,true);
+assert.ok(!requests.some(r=>r.type==='analysis'));
+get('toggle').onclick();
 await until(()=>snapshots.length>=2 && snapshots.at(-1).looks>500);
 assert.ok(snapshots[0].looks<snapshots.at(-1).looks);
 const first = requests.find(r=>r.type==='analysis');

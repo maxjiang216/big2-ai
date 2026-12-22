@@ -6,7 +6,7 @@
 // Rank index convention (matches the engine): 0='3' … 10='K', 11='A', 12='2'.
 import { MoveTable, kPASS } from './engine.js';
 
-const Big2 = (() => {
+export function createEngine() {
   let tbl = null;          // MoveTable (main-thread: legality + cards→id map)
   let cardsToId = null;    // "c0,c1,…,c12" -> move id (unique for non-pass)
   let worker = null;
@@ -138,7 +138,8 @@ const Big2 = (() => {
     analyse: (req, snapshot) => selectMove({ ...req, type: 'analysis' }, null, snapshot),
     kPASS,
   };
-})();
+}
 
+const Big2 = createEngine();
 window.Big2 = Big2;
 export default Big2;
