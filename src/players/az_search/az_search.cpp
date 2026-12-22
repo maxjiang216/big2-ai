@@ -86,8 +86,19 @@ bool forces_pass(const SearchState &s, int move_id) {
 // hand has no legal straight lead — straight-holding hands fall through to
 // ordinary search. (The old straight-prefix tablebase optimised for winning,
 // not for minimising our remaining cards when losing, so it is no longer used.)
-static std::optional<int> opp1_move(const SearchState &s) {
-  if (s.opp_size != 1 || s.last_move != kPASS) return std::nullopt;
+// A series takes a line (leading or answering) only if it dominates every other;
+// otherwise the search decides, with the margin in its values.
+static std::optional<int> opp1_move(const SearchState &s, bool series) {
+  if (s.opp_size != 1) return std::nullopt;
+  if (series) {
+    const auto om = opp_max_counts(s.our_hand, s.discard);
+    opp1::Belief possible{};
+    for (int r = 0; r < 13; ++r) possible[r] = om[r] > 0 ? 1.0 : 0.0;
+    const int m = opp1::solve_dominant(s.our_hand, s.last_move, possible);
+    if (m < 0) return std::nullopt;
+    return m;
+  }
+  if (s.last_move != kPASS) return std::nullopt;
   if (hand_has_straight_lead(s.our_hand)) return std::nullopt;
   return opp1_series_move(s.our_hand);
 }
@@ -104,15 +115,16 @@ bool az_is_forced_win(const SearchState &s, int &first_move) {
   return true;
 }
 
-std::optional<int> az_definitive_move(const SearchState &s, bool allow_forced_win) {
+std::optional<int> az_definitive_move(const SearchState &s, bool allow_forced_win,
+                                      bool series) {
   const int our_size = hand_size(s.our_hand);
   // Hand-emptying move wins outright.
   for (int mid : compute_legal_moves(s.our_hand, Move(s.last_move)))
     if (mid != kPASS && MOVE_TO_CARDS[mid][13] == our_size) return mid;
-  if (auto m = opp1_move(s)) return m;
+  if (auto m = opp1_move(s, series)) return m;
   if (allow_forced_win) {
-    int fm;
-    if (az_is_forced_win(s, fm)) return fm;
+    const ForcedWin w = az_proven_win(s, series ? 0 : 1);  // as in Search
+    if (w.move >= 0) return w.move;
   }
   return std::nullopt;
 }
@@ -124,6 +136,19 @@ std::optional<int> az_definitive_move(const SearchState &s, bool allow_forced_wi
 Search::Search(const SearchState &root_state, std::vector<int> history,
                const SearchConfig &cfg)
     : cfg_(cfg), rng_(cfg.seed), history_(std::move(history)) {
+  if (cfg_.series) {
+    // Series: stop only at a win where they can do nothing but pass (they keep every card,
+    // so no line wins by more). No early stop either: its spread is for values from 0 to 1.
+    cfg_.proof_beatable = 0;
+    cfg_.stop_k = 0.0f;
+    cfg_.frontier = 0;
+    double win = 0, loss = 0;
+    for (int k = 1; k <= 16; ++k) {
+      win += series_value_after_win(*cfg_.series, root_state.my_pts, root_state.opp_pts, k) / 16;
+      loss += (1.0 - series_value_after_win(*cfg_.series, root_state.opp_pts, root_state.my_pts, k)) / 16;
+    }
+    stake_ = std::max(0.02f, (float)(win - loss));  // points do not change within a game
+  }
   root_ = alloc_node(root_state);
   finalize_terminal(root_);
 }
@@ -203,7 +228,7 @@ void Search::expand_player(Node *n, const float *logits) {
   // Tablebase (opp-has-1-card) in-tree fix: pin the move without searching the
   // choice, but still evaluate the resulting leaf so a value propagates up.
   // (Cheap lookup; the general forced-win search is reserved for the root.)
-  if (auto tb = opp1_move(n->st)) {
+  if (auto tb = opp1_move(n->st, cfg_.series != nullptr)) {
     n->edges.push_back(Edge{*tb, 1.0f, nullptr});
     return;
   }
@@ -271,7 +296,8 @@ void Search::expand_opp(Node *n, const float *move_value, const float *logits,
   // different member starts fresh). Training self-play draws the representative
   // weighted-random by the within-class probs (exploration); evaluation/play
   // takes the max-probability member (deterministic, strongest line).
-  auto classes = typed_search::group_opp_moves(n->st.our_hand, poss, probs, n->st.opp_size);
+  auto classes = typed_search::group_opp_moves(n->st.our_hand, poss, probs, n->st.opp_size,
+                                                /*split_sizes=*/cfg_.series != nullptr);
   n->edges.reserve(classes.size());
   for (const auto &c : classes) {
     if (c.moves.empty()) continue;
@@ -982,7 +1008,7 @@ void Search::ask_lines(std::vector<EvalFeatures> &out) {
       if (finished(e)) best = std::max(best, e.child->value);
     std::vector<Edge *> close;
     for (Edge &e : root_->edges)
-      if (finished(e) && e.child->value >= best - cfg_.contender_gap) close.push_back(&e);
+      if (finished(e) && e.child->value >= best - cfg_.contender_gap * stake_) close.push_back(&e);
     if (close.size() < 2) return;
     for (Edge *e : close) {
       step_into(*e);
@@ -1467,7 +1493,7 @@ int Search::best_move() const {
                           (e.child->value == top->child->value && e.prior > top->prior)))
         top = &e;
     if (top && cfg_.tie_margin > 0.0f) {
-      const float floor = top->child->value - cfg_.tie_margin;
+      const float floor = top->child->value - cfg_.tie_margin * stake_;
       for (const auto &e : root_->edges)
         if (finished(e) && e.child->value >= floor && e.prior > top->prior) top = &e;
     }
@@ -1559,6 +1585,7 @@ Search::Spread Search::uncertainty(const Node *n) const {
 std::vector<std::pair<int, long>> Search::root_visits(float tau) const {
   std::vector<std::pair<int, long>> out;
   if (tau <= 0.0f) tau = cfg_.tau;
+  tau *= stake_;  // a hand that moves the series less: the same preference among its moves
   if (root_->forced_win_move != -1) {
     out.emplace_back(root_->forced_win_move, 1);
     return out;

@@ -84,6 +84,9 @@ struct SearchConfig {
   bool training = true;
   // Series win-probability table. When set, terminal / forced-win / insta-win
   // values become V(resulting series state) instead of 1/0. Null => legacy 1/0.
+  // The table must not fall with our points or rise with theirs: win_value() is used as
+  // the best case of a position. Turns off proof_beatable, stop_k, frontier and the
+  // one-card endgame rule, whose shortcuts look only at who wins.
   const SeriesTable *series = nullptr;
   // Full depth 2 at the root: first every move against every reply, pausing a move
   // while winning against all unchecked replies could not catch the best finished
@@ -366,6 +369,9 @@ private:
   // Value (P root wins) when the opponent has just won (root player is the
   // loser holding hand_size(s.our_hand) cards). 0.0 in the legacy objective.
   float loss_value(const SearchState &s) const;
+
+  // Series: what this hand puts at stake (mean win minus mean loss). Scales tau.
+  float stake_ = 1.0f;
   void finalize_terminal(Node *n);
   void expand_player(Node *n, const float *logits);
   void expand_opp(Node *n, const float *move_value, const float *logits, bool keep_replies);
@@ -458,7 +464,8 @@ bool forces_pass(const SearchState &s, int move_id);
 // the position is provably handled without search: a hand-emptying move, the
 // opp-has-1-card tablebase line, or a `find_forced_win` sequence. Used by the
 // player for root-skip and (the opp1 part) for in-tree move fixing.
-std::optional<int> az_definitive_move(const SearchState &s, bool allow_forced_win);
+std::optional<int> az_definitive_move(const SearchState &s, bool allow_forced_win,
+                                      bool series = false);
 
 // True iff `s` is a lead position from which we can force a win (proven).
 bool az_is_forced_win(const SearchState &s, int &first_move);
