@@ -2,8 +2,9 @@
   display: grid;
   grid-template-columns: minmax(232px, 252px) minmax(0, 1fr) minmax(235px, 290px);
   align-items: start;
-  max-width: 1450px;
+  max-width: none;
 }
+body > nav {max-width:none}
 [hidden] {display:none!important}
 #game-sidebar, #history-panel {
   background: #1f2937;
