@@ -1,6 +1,7 @@
 // Parity of the depth-2 search with C++ under the same fake net.
 //   make az_d2_parity && ./bin/az_d2_parity 500 1 200 > d2.jsonl
-//   node web/test_d2_parity.mjs "$PWD/web" d2.jsonl [sims=200] [trace=-1] [ucbC=0] [frontier=0] [frSd=1] [stopK=0]
+//   node web/test_d2_parity.mjs "$PWD/web" d2.jsonl [sims=200] [trace=-1] [ucbC=0] [frontier=0] [frSd=1] [stopK=0] [series=table.json]
+// With a series table (the same one as C++ got, as JSON) both sides search as a series net does.
 // HashEval below reproduces research/az_d2_parity.cpp bit for bit (64-bit math in BigInt).
 import { readFileSync } from 'fs';
 const W = process.argv[2];
@@ -9,6 +10,7 @@ const sims = +(process.argv[4] ?? 200);
 const trace = +(process.argv[5] ?? -1);   // print one position's looks
 const ucbC = +(process.argv[6] ?? 0);     // second phase by UCB (C++ ucb_c)
 const frontier = !!+(process.argv[7] ?? 0), frSd = +(process.argv[8] ?? 1), stopK = +(process.argv[9] ?? 0);
+const seriesTable = process.argv[10] ? JSON.parse(readFileSync(process.argv[10], 'utf8')) : null;
 const { MoveTable, kUs } = await import(W + '/engine.js');
 const { Search } = await import(W + '/mcts.js');
 const tbl = new MoveTable(JSON.parse(readFileSync(W + '/az_moves.json', 'utf8')));
@@ -35,8 +37,8 @@ const evalHash = (f) => {
 let same = 0, looksSame = 0, worstV = 0, worstEdge = 0, clean = 0, cleanBad = 0, cleanSame = 0;
 const bad = [];
 lines.forEach((L, i) => {
-  const st = { ourHand: L.hand.slice(), discard: L.discard.slice(), oppSize: L.opp, lastMove: L.last, side: kUs };
-  const s = new Search(tbl, st, [], { sims, depth2: true, ucbC, frontier, frSd, stopK });
+  const st = { ourHand: L.hand.slice(), discard: L.discard.slice(), oppSize: L.opp, lastMove: L.last, side: kUs, myPts: L.my, oppPts: L.their };
+  const s = new Search(tbl, st, [], { sims, depth2: true, ucbC, frontier, frSd, stopK, seriesTable });
   for (let looks = 0; s.wantsMore(looks);) {
     const asked = s.selectLooks(); looks += Math.max(1, asked.length);
     if (i === trace) console.error('B' + asked.length + asked.map((f) => ' ' + f.pathTokens.map((t) => t + '.').join('')).join(''));
@@ -45,7 +47,7 @@ lines.forEach((L, i) => {
   s.finalize();
   // C++ pins a 1-card-opponent position only on the lead (greedy shed); the web runs an
   // exact solver on leads and answers. Trees that reach one are expected to differ.
-  const opp1 = (function walk(n) {
+  const opp1 = !seriesTable && (function walk(n) {
     if (n.st.side === kUs && n.st.oppSize === 1 && !n.terminal && n.expanded) return true;
     return n.edges.some((e) => e.child && walk(e.child));
   })(s.root);

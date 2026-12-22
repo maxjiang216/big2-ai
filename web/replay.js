@@ -76,6 +76,7 @@ export function requestForPly(ply, sims) {
     oppCount: (cpu ? ply.playerHand : ply.cpuHand).length,
     lastMove: ply.lastMove,
     history: ply.history,
+    mode: ply.mode ?? 'single',   // hands saved before there was a choice were single games
     myPts: cpu ? ply.cpuPts : ply.playerPts,
     oppPts: cpu ? ply.playerPts : ply.cpuPts,
     sims,
@@ -93,7 +94,7 @@ export function cardCounts(ply) {
   return DECK.map((n, r) => ({ rank: RANKS[r], hand: hand[r], played: discard[r], unseen: n - hand[r] - discard[r] }));
 }
 
-// Chance to win this hand (newer saves); older saves only have the series value.
+// Chance to win this hand; with the series net (and in the oldest saves), the series.
 const handPct = (o, key = 'handValue', fallback = 'value') =>
   pct(o[key] ?? o[fallback]);
 
@@ -118,6 +119,9 @@ export function createReplay({ Big2, makeCardEl, saveVerdict = null }) {
   let beliefJob = null;   // pending Big2.beliefs() for the hand-guess view
 
   const name = (id) => moveLabel(Big2.move(id));
+  // The series net's numbers are chances to win the series, not this hand.
+  const bySeries = (info) => info?.net === 'series';
+  const prize = (info) => (bySeries(info) ? 'the series' : 'this hand');
 
   // ─── DOM helpers ────────────────────────────────────────────────────────
   function h(tag, cls, ...kids) {
@@ -154,7 +158,7 @@ export function createReplay({ Big2, makeCardEl, saveVerdict = null }) {
       if (!p.analyses) p.analyses = p.info ? [{ label: 'In game', info: p.info }] : [];
       p.shown = p.shown ?? 0;
     }
-    at = review ? review.at : Math.max(0, plies.findIndex((p) => p.who === 'cpu'));
+    at = review ? review.at : 0;
     picked = null; showAll = false; error = '';
     root.classList.remove('hidden');
     render();
@@ -171,7 +175,8 @@ export function createReplay({ Big2, makeCardEl, saveVerdict = null }) {
         const own = seat === 'cpu' ? p.cpuHand : p.playerHand;
         const other = seat === 'cpu' ? p.playerHand : p.cpuHand;
         items.push({ hand: countsOf(own), discard: p.discard, oppCount: other.length,
-                     ownerToMove: p.who === seat, history: p.history });
+                     ownerToMove: p.who === seat, history: p.history, mode: p.mode,
+                     myPts: seat === 'cpu' ? p.cpuPts : p.playerPts, oppPts: seat === 'cpu' ? p.playerPts : p.cpuPts });
       }
     beliefJob = Big2.beliefs(items);
     try {
@@ -192,10 +197,11 @@ export function createReplay({ Big2, makeCardEl, saveVerdict = null }) {
   const isOpen = () => !root.classList.contains('hidden');
 
   document.addEventListener('keydown', (e) => {
-    if (!isOpen() || e.target.tagName === 'INPUT') return;
-    if (e.key === 'ArrowLeft') go(at - 1);
+    if (e.defaultPrevented || !isOpen()) return;
+    if (e.key === 'Escape' && !review) close();
+    else if (e.target?.tagName === 'INPUT') return;
+    else if (e.key === 'ArrowLeft') go(at - 1);
     else if (e.key === 'ArrowRight') go(at + 1);
-    else if (e.key === 'Escape' && !review) close();
     else return;
     e.preventDefault();
   });
@@ -330,11 +336,11 @@ export function createReplay({ Big2, makeCardEl, saveVerdict = null }) {
     });
     return h('div', 'replay-side',
       h('div', 'replay-label', blind() ? 'Moves so far'
-        : title ? 'Moves, with each mover’s chance of winning this hand'
-        : 'Moves, with the CPU’s chance of winning this hand'), list);
+        : `Moves, with ${title ? 'each mover’s' : 'the CPU’s'} chance of winning ${prize(plies.find((p) => p.info)?.info)}`), list);
   }
 
-  function reasonText(info, cpu) {
+  function reasonText(info, ply) {
+    const cpu = ply.who === 'cpu';
     const who = cpu ? 'The CPU' : 'The CPU, in your seat,';
     const mv = name(info.moveId);
     switch (info.reason) {
@@ -343,6 +349,8 @@ export function createReplay({ Big2, makeCardEl, saveVerdict = null }) {
       case 'solver':     return `${who} plays ${mv}. With the opponent on 1 card, an exact endgame solver chooses the move, not the search.`;
       case 'only-move':  return `${who} plays ${mv}. It was the only legal option.`;
       default:
+        if (bySeries(info))
+          return `${who} plays ${mv}. It checked every move against every likely reply, then looked ahead ${info.looks} times in all (up to ${info.sims}, or until time ran out), and picked the move with the best fully checked chance to win the series from ${ply.who === 'cpu' ? ply.cpuPts : ply.playerPts}–${ply.who === 'cpu' ? ply.playerPts : ply.cpuPts}. That counts the cards left at the end, so it can give up some chance of winning the hand to avoid a big loss or to win by more. “Ruled out”: even winning against every reply it had not checked, the move could not catch the chosen one.`;
         if (info.depth2 && info.objective === 'hand' && info.ucb)
           return `${who} plays ${mv}. It checked every move against every likely reply, then looked ahead ${info.looks} times in all (up to ${info.sims}, or until time ran out), giving more looks to moves that were close to the best, and picked the move with the best fully checked chance to win this hand. “Not fully checked”: the move was behind by enough that the search never finished checking its replies; a move set aside early could still be picked up again later.`;
         if (info.depth2 && info.objective === 'hand')
@@ -354,7 +362,7 @@ export function createReplay({ Big2, makeCardEl, saveVerdict = null }) {
   }
 
   function candidateTable(info, ply) {
-    // Best chance to win this hand first; moves never examined last (then by visits).
+    // Best chance to win first; moves never examined last (then by visits).
     const win = (c) => c.value === null ? -1 : (c.handValue ?? c.value);
     const rows = info.candidates.slice().sort((a, b) => win(b) - win(a) || b.visits - a.visits);
     let visible = showAll ? rows : rows.slice(0, ROWS);
@@ -363,8 +371,8 @@ export function createReplay({ Big2, makeCardEl, saveVerdict = null }) {
       const c = rows.find((r) => r.moveId === id);
       if (c && !visible.includes(c)) visible = [...visible, c];
     }
-    const series = info.objective !== 'hand';  // older saves ranked by series value
-    const head = h('tr', '', ...['Move', 'First instinct', 'Times examined', 'Win this hand', ...(series ? ['Series'] : [])]
+    const series = info.objective !== 'hand' && !bySeries(info);  // older saves: both, ranked by series value
+    const head = h('tr', '', ...['Move', 'First instinct', 'Times examined', `Win ${prize(info)}`, ...(series ? ['Series'] : [])]
       .map((t) => h('th', '', t)));
     const body = h('tbody', '');
     for (const c of visible) {
@@ -388,7 +396,7 @@ export function createReplay({ Big2, makeCardEl, saveVerdict = null }) {
     return wrap;
   }
 
-  function candidateDetail(c, ply) {
+  function candidateDetail(c, ply, info) {
     const cpu = ply.who === 'cpu';
     const opp = cpu ? 'you' : 'the CPU';
     const box = h('div', 'replay-detail', h('h3', '', `If ${name(c.moveId)}`));
@@ -403,7 +411,7 @@ export function createReplay({ Big2, makeCardEl, saveVerdict = null }) {
         const label = name(r.moveId) + (extra > 0 ? ` or ${extra} similar` : '');
         ul.append(h('li', '', h('span', '', label),
           h('span', 'replay-num', `${pct(r.prob)} likely`),
-          h('span', 'replay-num', `then ${handPct(r)} to win the hand`)));
+          h('span', 'replay-num', `then ${handPct(r)} to win ${prize(info)}`)));
       }
       box.append(ul);
     } else if (c.value === null) {
@@ -481,10 +489,10 @@ export function createReplay({ Big2, makeCardEl, saveVerdict = null }) {
     if (entry) {
       const { info } = entry;
       if (picked === null) picked = info.moveId;
-      box.append(h('p', '', reasonText(info, cpu)));
+      box.append(h('p', '', reasonText(info, ply)));
       if (info.reason === 'search')
         box.append(h('p', 'replay-muted',
-          `Estimated chance ${cpu ? 'the CPU wins' : 'you win'} this hand: ${handPct(info, 'handNet', 'netValue')} at first glance, ${handPct(info)} after searching${info.objective === 'hand' ? '' : ` (series: ${pct(info.value)})`}.`));
+          `Estimated chance ${cpu ? 'the CPU wins' : 'you win'} ${prize(info)}: ${handPct(info, 'handNet', 'netValue')} at first glance, ${handPct(info)} after searching${info.objective === 'hand' || bySeries(info) ? '' : ` (series: ${pct(info.value)})`}.`));
 
       // The plain search picks by visits, so a thinly examined move can look better.
       // (Depth 2 picks by value; a move not fully checked was ruled out.)
@@ -499,7 +507,7 @@ export function createReplay({ Big2, makeCardEl, saveVerdict = null }) {
       if (info.candidates.length) {
         box.append(candidateTable(info, ply));
         const c = info.candidates.find((x) => x.moveId === picked);
-        if (c) box.append(candidateDetail(c, ply));
+        if (c) box.append(candidateDetail(c, ply, info));
       }
     } else {
       box.append(h('p', 'replay-muted', forcedPass(ply)

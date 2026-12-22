@@ -7,7 +7,14 @@ move against every likely reply, then looks where they can most change the move,
 looks or 2.5 s per move). Inference runs entirely in your browser via **ONNX
 Runtime Web** inside a **Web Worker**; no backend.
 
-The CPU plays each hand to win that hand (single-game net, trained at 49-49).
+The menu offers a **single game** or a **series to 50 points**, each with its own net:
+
+- Single game: `model.onnx` (gen 33 of the single-game climb) plays only to win the hand.
+- Series: `model_series.onnx` (gen 16 of the series run `series1`) sees the score and plays
+  to win the series, so cards left at the end matter. At 49-49 a hand is a single game, and
+  the single-game net plays it. Its search runs without the early stop, the frontier and the
+  one-card endgame solver, as in its training, so it usually takes the full time per move.
+
 After a hand, **Replay** shows the CPU's reasoning for every move and the net's
 guess at both hands.
 
@@ -26,17 +33,21 @@ web/
   replay.js         # post-game replay: both hands open, what the CPU's search was thinking
   simulate.js       # after each hand, the CPU plays the same deal from both seats (card luck vs play)
   worker.js         # Web Worker: ONNX Runtime Web (WASM) + MCTS, runs the net per leaf
-  model.onnx        # az_seq champion exported to ONNX (nn/export_az_seq_onnx.py)
+  model.onnx        # single-game net exported to ONNX (nn/export_az_seq_onnx.py)
+  model_series.onnx # series net
+  series_v.json     # 50x50 chances v[a][b] that the player to lead wins the series, for the series net
   az_moves.json     # per-move static table (bin/az_moves_gen) — C++ single source of truth
-  series_v_gen5.json # 50x50 series win-prob table v[a][b] (from data/series_v_gen5.csv)
+  series_v_gen5.json # old table, only used by the test and A/B scripts
   test_play.mjs     # Node strength harness (onnxruntime-node): MCTS vs greedy/random
   test_rules.mjs    # Node test: rules.js agrees with the move table for every move pair
   test_value_scale.mjs # Node test: no position is worth more than winning it now
   test_replay.mjs   # Node test: search summaries + move labels shown in the replay
+  test_modes.mjs    # Node test: both modes played end to end by clicking, with the real nets
+  test_series_net.mjs # Node test: the series net agrees with series_v.json on average
   test_opp1.mjs     # Node test: opp1.js solver vs brute-force optimum (node web/test_opp1.mjs)
 ```
 
-When the opponent holds exactly 1 card, the MCTS pins an **exact** endgame line
+With the single-game net, when the opponent holds exactly 1 card, the MCTS pins an **exact** endgame line
 from `opp1.js` instead of searching: it brute-forces which single straights to
 play, buries low loose singles in bomb auxiliaries, and plays a k-dominating
 line wherever one exists (belief-free, optimal in every series state), falling
@@ -44,10 +55,10 @@ back to max expected series value otherwise. Handles both leading and responding
 (when opp's last move just left them at 1 card). Validated against a brute-force
 game-tree optimum (`web/test_opp1.mjs`, `test/test_opp1_solver.cpp`).
 
-The web game is a series (first to 50 pts), so the net runs **series-aware**: the
-CPU's / human's running points feed the net's `sides[3]/[4]` (`mpts`/`opts`, ÷50)
-and the MCTS win/loss backup values become `series_value_after_win(...)` from
-`series_v_gen5.json` instead of a flat 1/0 (port of `az_search` `cfg_.series`).
+In a series, the CPU's and human's points feed the net's `sides[3]/[4]` (`mpts`/`opts`, ÷50)
+and a finished hand is worth `seriesValueAfterWin(...)` from `series_v.json` instead of 1 or 0
+(port of `az_search` `cfg_.series`; checked by `test_d2_parity.mjs` with a series table).
+`worker.js` `netFor` picks the net.
 
 `model.onnx`, `engine.js`, `mcts.js` and `az_moves.json` are all derived from
 the C++ engine, so the browser player cannot drift from `az_search`.
@@ -69,10 +80,11 @@ From the repo root:
 
 ```bash
 uv run python -m nn.export_az_seq_onnx --model models/climb2_seq_champ.pt --out web/model.onnx
-# then bump the ?v= tag on MODEL_URL in worker.js (model.onnx is cached as immutable)
+# series net and its table, always together (table N comes from generation N's run_series.sh):
+uv run python -m nn.export_az_seq_onnx --model models/series1_genN.pt --out web/model_series.onnx
+# then bump the ?v= tags in worker.js (the nets are cached as immutable)
 make az_moves_gen && ./bin/az_moves_gen > web/az_moves.json
-# series win-prob table (50x50 v[a][b]) -> compact JSON:
-python3 -c "import csv,json; v=[[0.0]*50 for _ in range(50)]; [v.__getitem__(int(r[0])).__setitem__(int(r[1]),round(float(r[2]),6)) for r in csv.reader(open('data/series_v_gen5.csv')) if r and r[0][:1].isdigit()]; json.dump(v,open('web/series_v_gen5.json','w'),separators=(',',':'))"
+python3 -c "import csv,json; v=[[0.0]*50 for _ in range(50)]; [v[int(r[0])].__setitem__(int(r[1]),round(float(r[2]),6)) for r in csv.reader(open('data/series1_tableN.csv')) if r and r[0][:1].isdigit()]; json.dump(v,open('web/series_v.json','w'),separators=(',',':'))"
 ```
 
 ## Run locally
@@ -101,3 +113,60 @@ move table. ONNX Runtime Web's WASM binaries load from the jsDelivr CDN.
 
 The old `wasm/big2ai.{js,wasm}` + `tables/*.bin` (typed_search v5) are no longer
 used and can be deleted to slim the deploy.
+
+## Analysis board
+
+Run `python3 -m http.server 8000` from this directory and open
+[Hand analysis](http://localhost:8000/analysis.html). Drop a Replay JSON save or use
+the file picker. **Analyse** after a game opens the board inside the game page with
+the hand copied through session storage. Searches run locally in the analysis page’s
+own worker. The game and its after-hand simulation keep their own queue.
+
+Use ←/→ or Home/End to navigate, or choose a graph column or record entry.
+Flip changes the graph and meter together. Each evaluation uses the mover's
+information, so consecutive values can jump. The list always shows that mover’s
+chances. Select a row for replies and the expected line. **Try move** follows
+the selected legal play with the real cards. **Real game** returns to the fork.
+
+Live search reports about four times per second and stops at 12,000 looks by default
+(allowing the last batch to finish), or a proof. Returning restores the cached
+summary while a fresh tree catches up. **Review whole hand** uses 500 looks per
+position plus any remaining initial checks. Cancel returns to the previous
+live/paused setting. Deeper cached results take precedence.
+
+Loss in percentage points compares the recorded play to the best fully checked
+move in that same search. Forced moves and unavailable comparisons get no mark.
+Inaccuracy, mistake and blunder start at 5%, 10% and 20% of the available swing
+between winning and losing at the current card counts (minimum swing 1 percentage
+point to limit noise at extreme scores). At 49–49 the hand decides the series.
+Run `node test_analysis.mjs` for the stand-in page and real-worker tests.
+An optional quoted glob argument selects saved files to validate.
+
+The **Engine** switch pauses and resumes live search. **Engine settings** changes
+the look limit (500–24,000) or enables **Infinite**. Infinite keeps searching until
+paused, navigated away from or proven. It recycles the tree about every 8,000 looks and takes brief CPU breaks. It also stops when the search resolves the position or the one-card solver finishes checking its choice.
+
+Series positions rank moves by series win chance (49–49 uses the single-game net).
+Expand **Hand outcomes and points** for the best or selected move's hand win/loss
+range, resolved score probabilities and expected net points range. These use
+the explored tree and its reply probabilities. Unresolved branches are shown
+separately because the series net does not predict a score distribution.
+
+## Play and review layout
+
+Start a single game or series from the left sidebar. The engine and compact
+move record are on the right. The engine switch starts off. During play it
+shows a configurable number of recommendations for your turn, using only your
+hand and public information. The live hint worker has its own queue.
+
+After the hand, **Analyse** opens whole-hand review in the board area. A move
+record entry opens review at that position. **Auto-analyse finished hands**
+starts the same review automatically. Completed live hints can fill in review
+positions when they cover the actual move. **Back to game** restores the
+finished board and its series state. In the move record, repeated ranks denote
+multiple cards, 0 denotes ten and a dash denotes a pass. Straights show the low and high ranks with a hyphen, such as 5-0, 55-00 or 555-000. Two-rank runs are written out, as 3344 or 333444. Full houses put the triple first, as in 55500. Variations have a
+branch marker and a return control.
+
+On your turn, right-click selects a rank. With only the matching endpoints
+selected, right-click an interior rank to fill a legal single, double or triple
+straight. A valid ordinary rank selection takes priority.

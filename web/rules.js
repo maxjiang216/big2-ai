@@ -21,6 +21,28 @@ export function countsFromCards(cards) {
   return c;
 }
 
+// Match only exact endpoints of one legal run. A click on either endpoint
+// keeps the ordinary rank-toggle behavior.
+export function straightBetween(selected, clickedRank, legalMoves) {
+  if (selected[clickedRank]) return null;
+  const ends = selected.flatMap((count, rank) => count ? [rank] : []);
+  if (ends.length !== 2 || selected[ends[0]] !== selected[ends[1]]) return null;
+  const copies = selected[ends[0]];
+  if (copies > 3) return null;
+  const indexForValue = value => value === 14 ? 11 : value === 2 || value === 15 ? 12 : value - 3;
+  let match = null;
+  for (const move of legalMoves) {
+    if (move.combo < 6 || (move.combo <= 14 ? 1 : move.combo <= 21 ? 2 : 3) !== copies) continue;
+    if (!move.cards[clickedRank]) continue;
+    const low = indexForValue(move.rank - move.total / copies + 1);
+    const high = indexForValue(move.rank);
+    if (!(ends.includes(low) && ends.includes(high))) continue;
+    if (match) return null;
+    match = move;
+  }
+  return match;
+}
+
 // ─── Game Logic ───────────────────────────────────────────────────────────────
 
 // Returns true if rank a strictly beats rank b in Big 2 order (3 < 4 < … < K < A < 2)

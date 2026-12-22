@@ -2,7 +2,7 @@
 // move table, for every move and every pair of moves.   node test_rules.mjs
 import { readFileSync } from 'fs';
 import assert from 'assert/strict';
-import { playType, validPlay, idxToNum, countsFromCards } from './rules.js';
+import { playType, validPlay, idxToNum, numToIdx, countsFromCards, straightBetween } from './rules.js';
 
 const { moves, max_deck: maxDeck } = JSON.parse(readFileSync(new URL('./az_moves.json', import.meta.url), 'utf8'));
 const plays = moves.filter((m) => m.id !== 0);
@@ -47,3 +47,17 @@ for (const m of plays) {
     if (c.every((n, r) => n >= 0 && n <= maxDeck[r]) && c.some((n) => n > 0) && c.reduce((a, b) => a + b) <= 16) check(c);
 }
 console.log(`web rules: ALL PASS (${plays.length} moves, ${plays.length ** 2} pairs, ${checked} selections)`);
+
+
+const counts = (ranks, copies) => countsFromCards(ranks.flatMap(number =>
+  Array.from({ length: copies }, () => ({ number }))));
+for (const [ranks, copies] of [[[3,4,5,6,7],1], [[3,4,5,6],2], [[3,4,5],3], [[2,3,4,5,6],1]]) {
+  const available = counts(ranks,copies);
+  const legal = plays.filter(move => move.cards.every((count,rank) => count <= available[rank]));
+  const endpoints = counts([ranks[0], ranks.at(-1)],copies);
+  const middle = numToIdx(ranks[1]);
+  assert.deepEqual(straightBetween(endpoints,middle,legal)?.cards,available);
+  assert.equal(straightBetween(endpoints,numToIdx(ranks[0]),legal),null);
+  assert.equal(straightBetween(endpoints,middle,[]),null);
+  assert.equal(straightBetween(counts([ranks[0],ranks[1],ranks.at(-1)],copies),middle,legal),null);
+}

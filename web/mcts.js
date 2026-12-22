@@ -35,7 +35,7 @@ import {
   kUs, kPASS, handSize, azTransition, normalizeForcedPass, groupOppMoves,
   seriesValueAfterWin,
 } from './engine.js';
-import { solveLead, solveResponse, opp1Belief } from './opp1.js';
+import { solveLead, solveResponse, solveDominant, opp1Belief } from './opp1.js';
 
 const COMBO_BOMB = 5, COMBO_FH = 4;
 
@@ -85,6 +85,7 @@ function overtake(gap, sdA, sdB, scale) {
 export class Search {
   constructor(tbl, rootState, history, cfg) {
     this.tbl = tbl;
+    this.checkMove = cfg.checkMove; // analysis only, even below the pruning bound
     this.cPuct = cfg.cPuct ?? 1.5;
     this.sims = cfg.sims ?? 100;
     this.training = cfg.training ?? false;
@@ -96,6 +97,9 @@ export class Search {
     // terminals are P(win the series). With this set, net outputs are converted
     // to the series scale so the two can be compared. Off = the old mixed scale.
     this.convertNet = cfg.convertNet ?? false;
+    // A net trained on series: it sees the real score and its values are already chances
+    // to win the series.
+    this.seriesNet = !!this.seriesTable && !this.convertNet;
     // Depth 2 (C++ depth2 + blocks + broad) and its settings.
     this.depth2 = cfg.depth2 ?? false;
     this.skipReplies = cfg.skipReplies ?? 0.01;
@@ -120,6 +124,13 @@ export class Search {
     // a proven line may contain. 0: only unbeatable moves.
     this.proofBeatable = cfg.proofBeatable ?? 1;
     this.proofHand = cfg.proofHand ?? 8;   // ... with at most this many cards of ours; above it 0
+    if (this.seriesNet) {
+      // As in C++: how much a hand is won by matters, so stop only at a win where they can
+      // do nothing but pass. The early stop and the frontier are tuned for values from 0 to 1.
+      this.proofBeatable = 0;
+      this.stopK = 0;
+      this.frontier = false;
+    }
     this.looks = 0;            // net positions asked for (or steps without any)
     this.phase1Looks = -1;     // looks when phase 2 began
     this.contenderLooks = [];  // per root edge: phase-2 looks
@@ -189,12 +200,18 @@ export class Search {
     // (brute-force over straight packings) and the response position (point 7),
     // and is belief-free wherever a k-dominating line exists. See web/opp1.js
     // (port of src/core/opp1_solver). Replaces the straight-blind opp1SeriesMove.
+    // A series net takes a line only if it dominates; otherwise search and net decide.
     if (n.st.oppSize === 1) {
       const belief = opp1Belief(tbl, n.st.ourHand, n.st.discard);
-      const sol = (n.st.lastMove === kPASS)
-        ? solveLead(tbl, n.st.ourHand, belief, this.seriesTable, n.st.myPts, n.st.oppPts)
-        : solveResponse(tbl, n.st.ourHand, n.st.lastMove, belief, this.seriesTable, n.st.myPts, n.st.oppPts);
-      const mv = sol.moves.length ? sol.moves[0] : kPASS;
+      let mv;
+      if (this.seriesNet) {
+        mv = solveDominant(tbl, n.st.ourHand, n.st.lastMove, belief) ?? kPASS;
+      } else {
+        const sol = (n.st.lastMove === kPASS)
+          ? solveLead(tbl, n.st.ourHand, belief, this.seriesTable, n.st.myPts, n.st.oppPts)
+          : solveResponse(tbl, n.st.ourHand, n.st.lastMove, belief, this.seriesTable, n.st.myPts, n.st.oppPts);
+        mv = sol.moves.length ? sol.moves[0] : kPASS;
+      }
       if (mv !== kPASS) {
         n.solved = true;   // pinned by the exact solver, not searched (see explain)
         n.edges.push({ moveId: mv, prior: 1.0, child: null, fusedPass: false, moveValue: 0.5 });
@@ -249,7 +266,7 @@ export class Search {
 
     // Collapse response-equivalent classes; one edge per class with summed prob.
     // Play-time (training=false): representative = max-probability member.
-    const classes = groupOppMoves(tbl, n.st.ourHand, poss, probs, n.st.oppSize);
+    const classes = groupOppMoves(tbl, n.st.ourHand, poss, probs, n.st.oppSize, this.seriesNet);
     for (const c of classes) {
       if (c.moves.length === 0) continue;
       let psum = 0; for (const p of c.probs) psum += p;
@@ -488,7 +505,7 @@ export class Search {
     }
     let pick = null, reply = -1;   // likeliest move first, so that the bar is high early
     for (const [e, b] of open)
-      if (b.bestCase > best && (!pick || e.prior > pick.prior)) { pick = e; reply = b.nextReply; }
+      if ((b.bestCase > best || e.moveId === this.checkMove) && (!pick || e.prior > pick.prior)) { pick = e; reply = b.nextReply; }
     return { edge: pick, reply, bar: best };
   }
 
@@ -1000,6 +1017,7 @@ export class Search {
   handChance(n, v) {
     if (v === null || v === undefined) return null;
     if (!this.seriesTable) return v;
+    if (this.seriesNet) return null;   // the value also holds the margin: no way back to one hand
     const w = this.winValue(n.st), l = this.lossValue(n.st);
     if (w - l < 1e-9) return v >= w ? 1 : 0;
     return Math.min(1, Math.max(0, (v - l) / (w - l)));

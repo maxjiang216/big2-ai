@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Big 2 — play the AI</title>
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="play-layout.css">
 </head>
 <body>
   <nav>
@@ -12,33 +13,39 @@
     <a href="https://github.com/maxjiang216/big2-ai" target="_blank" rel="noopener noreferrer">Big 2 AI (repo)</a>
   </nav>
 
-  <!-- AI loading screen: blocks play until the WASM engine + tables are ready. -->
+  <div id="layout" class="play-layout">
+  <aside id="game-sidebar" aria-label="Game controls">
+    <h1>Big 2</h1>
+    <button id="next-series-hand" class="btn btn-green" hidden>Next Game →</button>
+    <div class="game-actions">
+      <button id="start-single" class="btn btn-green" disabled>New single game</button>
+      <button id="start-series" class="btn btn-green" disabled>New series</button>
+      <button id="sidebar-rules" class="btn btn-gray">Rules</button>
+    </div>
+    <label><input id="autoanalyse" type="checkbox"> Auto-analyse finished hands</label>
+    <button id="close-analysis" class="btn btn-gray" hidden>Back to game</button>
+  <!-- Loading status lives in the sidebar. -->
   <div id="ai-loading">
     <div class="ai-loading-card">
       <h1>Big 2</h1>
       <p>Loading the AI opponent…</p>
       <div id="ai-progress-track"><div id="ai-progress-bar"></div></div>
       <p id="ai-progress-text">0%</p>
-      <p class="ai-loading-note">First load downloads ~54&nbsp;MB of trained tables (cached afterward).</p>
+      <p class="ai-loading-note">First load downloads two neural nets, about 11&nbsp;MB (cached afterward).</p>
     </div>
   </div>
 
-  <!-- Overlay: menu / game-over / rules sit on top of the board -->
-  <div id="overlay">
-    <div id="overlay-backdrop"></div>
-    <div id="overlay-content"></div>
-  </div>
+  </aside>
 
   <!-- Post-game replay: filled in by replay.js -->
   <div id="replay" class="hidden" role="dialog" aria-modal="true" aria-label="Hand replay"></div>
 
-  <div id="layout">
-  <!-- Game board (always in DOM; overlay covers it when needed) -->
+  <!-- Live board -->
   <div id="game-board">
     <div id="score-bar">
-      <div>CPU: <strong><span id="cpu-score">0</span></strong> pts</div>
+      <div>You: <strong><span id="player-score">0</span></strong> <span class="score-unit">pts</span></div>
       <div id="series-status">First to 50 pts wins the series</div>
-      <div>You: <strong><span id="player-score">0</span></strong> pts</div>
+      <div>CPU: <strong><span id="cpu-score">0</span></strong> <span class="score-unit">pts</span></div>
     </div>
 
     <div id="cpu-area">
@@ -47,8 +54,14 @@
     </div>
 
     <div id="trick-area">
-      <div id="trick-label">Waiting for play…</div>
-      <div id="current-trick"></div>
+      <section id="discard-pile" hidden class="discard-pile" aria-label="Discard pile">
+        <div class="discard-heading"><strong>Discard pile</strong><span id="discard-size">0 cards</span></div>
+        <div id="discard-ranks" class="discard-ranks"></div>
+      </section>
+      <div class="trick-play">
+        <div id="trick-label">Waiting for play…</div>
+        <div id="current-trick"></div>
+      </div>
     </div>
 
     <div id="turn-indicator"></div>
@@ -56,23 +69,38 @@
     <div id="player-area">
       <div id="player-hand"></div>
       <div id="controls">
-        <button id="clear-btn" class="btn btn-gray">Clear</button>
-        <button id="play-btn" class="btn btn-green">Play</button>
-        <button id="pass-btn" class="btn btn-gray">Pass</button>
-        <button id="rules-btn" class="btn btn-indigo">Rules</button>
+        <button id="clear-btn" disabled class="btn btn-gray">Clear</button>
+        <button id="play-btn" disabled class="btn btn-green">Play</button>
+        <button id="pass-btn" disabled class="btn btn-gray">Pass</button>
         <button id="replay-btn" class="btn btn-indigo" style="display:none">Replay &amp; CPU thinking</button>
         <button id="result-btn" class="btn btn-green" style="display:none">See result →</button>
       </div>
     </div>
+    <!-- Results appear below the board. Rules open as a dialog. -->
+    <div id="overlay" class="hidden">
+      <div id="overlay-backdrop"></div>
+      <div id="overlay-content"></div>
+    </div>
+
   </div>
 
-  <aside id="history-panel" aria-label="Game log">
+  <aside id="history-panel" aria-label="Engine and move record">
+    <div class="history-header"><h2>Engine</h2>
+      <label class="engine-switch"><input id="live-engine" type="checkbox" role="switch" aria-keyshortcuts="L" title="Toggle engine (L)" aria-label="Engine"></label>
+    </div>
+    <div id="live-engine-panel" hidden>
+      <label class="engine-count">Top moves <select id="live-top"><option value="1">1</option><option value="3">3</option><option value="5" selected>5</option><option value="10">10</option><option value="15">15</option><option value="20">20</option></select></label>
+      <div class="engine-count">Search <button id="live-depth" type="button" aria-label="Infinite search" aria-pressed="false">Quick</button></div>
+      <p id="live-status"></p>
+      <ol id="live-moves"></ol>
+    </div>
     <div class="history-header">
-      <h2>Game log</h2>
-      <button type="button" id="history-clear-btn" class="btn-history-clear" title="Clear log">Clear</button>
+      <h2>Move record</h2>
+
     </div>
     <div id="history-list" role="log" aria-live="polite" aria-relevant="additions"></div>
   </aside>
+  <iframe id="analysis-frame" title="Hand analysis" hidden></iframe>
   </div>
 
   <script type="module" src="ai.js"></script>
