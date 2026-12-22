@@ -7,7 +7,7 @@ import { simulateHand, shareAnalyses, handPoints, signedPoints } from './simulat
 import { makeCardEl, previewHand, rankLabel, suitSymbol } from './cards.js';
 import { saveVerdict } from './verdicts.js';
 import {
-  numToIdx, idxToNum, countsFromCards, sortHand, playType, validPlay,
+  numToIdx, idxToNum, countsFromCards, sortHand, playType, validPlay, straightBetween,
 } from './rules.js';
 
 // ─── State ────────────────────────────────────────────────────────────────────
@@ -499,6 +499,30 @@ async function cpuChoose() {
   playCurrent(false, info);
 }
 
+function fillStraight(clicked) {
+  const selectedCards = state.player.filter(card => card.selected);
+  const selected = countsFromCards(selectedCards);
+  const clickedRank = numToIdx(clicked.number);
+  if (selected[clickedRank] || selected.filter(Boolean).length !== 2) return false;
+  const ordinarySelection = [...selectedCards, ...state.player.filter(card => card.number === clicked.number)];
+  if (validPlay(playType(ordinarySelection), state.currType)) return false;
+
+  const legal = Big2.legalMoves(countsFromCards(state.player), state.lastMoveId);
+  const move = straightBetween(selected, clickedRank, legal.map(id => Big2.move(id)));
+  if (!move) return false;
+
+  const remaining = move.cards.map((count, rank) => count - selected[rank]);
+  // Keep the endpoints and use the exact suit the player clicked.
+  for (const card of [clicked, ...state.player]) {
+    const rank = numToIdx(card.number);
+    if (!card.selected && remaining[rank] > 0) {
+      card.selected = true;
+      remaining[rank]--;
+    }
+  }
+  return true;
+}
+
 // ─── Rendering ────────────────────────────────────────────────────────────────
 
 function renderHand(cards, container, faceDown, onCardClick) {
@@ -595,9 +619,11 @@ function renderBoard() {
   renderHand(state.player, document.getElementById('player-hand'), false, (i, selectRank = false) => {
     if (!state.turn || state.gamePhase !== 'play') return false;
     const card = state.player[i];
-    const group = selectRank ? state.player.filter(other => other.number === card.number) : [card];
-    const selected = !group.every(other => other.selected);
-    for (const other of group) other.selected = selected;
+    if (!(selectRank && fillStraight(card))) {
+      const group = selectRank ? state.player.filter(other => other.number === card.number) : [card];
+      const selected = !group.every(other => other.selected);
+      for (const other of group) other.selected = selected;
+    }
     state.invalidMove = false;
     renderBoard();
     return true;

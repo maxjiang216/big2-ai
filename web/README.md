@@ -144,8 +144,7 @@ An optional quoted glob argument selects saved files to validate.
 
 The **Engine** switch pauses and resumes live search. **Engine settings** changes
 the look limit (500–24,000) or enables **Infinite**. Infinite keeps searching until
-paused, navigated away from or proven. It periodically replaces the tree with a
-different exploration schedule to bound memory use.
+paused, navigated away from or proven. It recycles the tree about every 8,000 looks and takes brief CPU breaks. It also stops when the search resolves the position or the one-card solver finishes checking its choice.
 
 Series positions rank moves by series win chance (49–49 uses the single-game net).
 Expand **Hand outcomes and points** for the best or selected move's hand win/loss
@@ -167,3 +166,7 @@ positions when they cover the actual move. **Back to game** restores the
 finished board and its series state. In the move record, repeated ranks denote
 multiple cards, 0 denotes ten and a dash denotes a pass. Straights show the low and high ranks with a hyphen, such as 5-0, 55-00 or 555-000. Two-rank runs are written out, as 3344 or 333444. Full houses put the triple first, as in 55500. Variations have a
 branch marker and a return control.
+
+On your turn, right-click selects a rank. With only the matching endpoints
+selected, right-click an interior rank to fill a legal single, double or triple
+straight. A valid ordinary rank selection takes priority.

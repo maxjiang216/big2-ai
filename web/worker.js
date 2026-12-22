@@ -115,7 +115,7 @@ async function chooseMove(msg) {
   };
   const analysing = msg.type === 'analysis';
   const maxTreeLooks = 24000;
-  const cap = msg.infinite ? maxTreeLooks :
+  const cap = msg.infinite ? 8000 :
     Math.min(maxTreeLooks, Math.max(500, Math.trunc(msg.lookLimit) || 12000));
   const sims = analysing ? (msg.whole ? 500 : cap) : msg.sims || DEFAULT_SIMS;
   const depth2 = msg.depth2 ?? true;
@@ -154,7 +154,7 @@ async function chooseMove(msg) {
     let yielded = performance.now(), reported = yielded;
     async function checkpoint() {
       if (performance.now() - yielded >= 24) {
-        await new Promise(resolve => setTimeout(resolve, 0));
+        await new Promise(resolve => setTimeout(resolve, msg.infinite ? 12 : 0));
         yielded = performance.now();
       }
       if (cancelled.has(msg.reqId)) throw new Error('cancelled');
@@ -169,6 +169,11 @@ async function chooseMove(msg) {
           sims: Math.round(cap * (.5 + .5 * Math.random())),
           ...(series ? {} : { frSd: .02 + .03 * Math.random() }),
         });
+      }
+      if (msg.infinite && search.root.expanded) {
+        const edges = search.root.edges;
+        if ((search.root.solved && edges.length === 1 && search.finished(edges[0])) ||
+            (edges.length > 0 && edges.every(edge => edge.child?.terminal))) break;
       }
       await checkpoint();
       const asked = search.selectLooks();
