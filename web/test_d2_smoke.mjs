@@ -14,7 +14,7 @@ for (let g = 0; g < 200; ++g) {
   const sz = 3 + Math.floor(rnd() * 12);
   for (let i = 0; i < sz; ++i) hand[deck.splice(Math.floor(rnd() * deck.length), 1)[0]]++;
   const st = { ourHand: hand, discard: new Array(13).fill(0), oppSize: 2 + Math.floor(rnd() * 12), lastMove: kPASS, side: kUs };
-  const s = new Search(tbl, st, [], { sims: 200, depth2: true });
+  const s = new Search(tbl, st, [], { sims: 1000, depth2: true, frontier: true, frSd: 0.03, stopK: 1.5 });
   let e = 0;
   for (let looks = 0; s.wantsMore(looks);) {
     const asked = s.selectLooks(); looks += Math.max(1, asked.length);

@@ -108,6 +108,9 @@ async function chooseMove(msg) {
     sims, training: false, seriesTable: SINGLE_GAME ? null : seriesTable, convertNet: !SINGLE_GAME, depth2,
     // Second phase by UCB: paused moves can come back (C++ match: same strength, 0.486).
     ucbC: UCB_C,
+    // What the climb's self-play uses: ask where a look can most change the move, and
+    // stop once the leader is safe. Takes the place of the UCB second phase.
+    frontier: true, frSd: 0.03, stopK: 1.5,
   });
   let lastReport = 0, evals = 0, netMs = 0, stop = 'looks';
   for (let looks = 0; search.wantsMore(looks);) {
@@ -129,6 +132,7 @@ async function chooseMove(msg) {
     evals += asked.length;
     search.applyLooks(answers);
   }
+  if (search.settled) stop = 'sure';
   const ms = performance.now() - t0;
   const timing = {   // for tuning the budget; ai.js prints it, saved games keep it
     ms: Math.round(ms), looks: search.looks, phase1: search.phase1Looks, evals,
@@ -136,7 +140,7 @@ async function chooseMove(msg) {
     stop: depth2 && search.phase1Looks < 0 ? 'phase 1' : stop, sims, timeMs: depth2 ? timeMs : null,
   };
   search.finalize();
-  return { ...search.explain(), timing, objective: SINGLE_GAME ? 'hand' : 'series', ucb: UCB_C > 0 };
+  return { ...search.explain(), timing, objective: SINGLE_GAME ? 'hand' : 'series', ucb: false };   // frontier: paused moves stay out
 }
 
 // The net's guess at the other player's hand, for each position (replay's hand view).

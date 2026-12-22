@@ -3,7 +3,7 @@
 A static browser game where you play Big 2 against the **AlphaZero-style neural-net
 player**: the `az_seq` history transformer, gen-33 champion of the December 2026
 self-play climb (`models/climb2_seq_champ.pt`), with the depth-2 search (every
-move against every likely reply, then more looks for the close moves; up to 1000
+move against every likely reply, then looks where they can most change the move, stopping early once the leader is safe; up to 1000
 looks or 2.5 s per move). Inference runs entirely in your browser via **ONNX
 Runtime Web** inside a **Web Worker**; no backend.
 
