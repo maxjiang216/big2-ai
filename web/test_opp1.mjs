@@ -3,7 +3,7 @@
 //   node web/test_opp1.mjs
 import { readFileSync } from 'node:fs';
 import { MoveTable, kPASS } from './engine.js';
-import { enumeratePlans, kBelow, solveLead, solveResponse } from './opp1.js';
+import { enumeratePlans, kBelow, solveLead, solveResponse, solveDominant } from './opp1.js';
 
 const tbl = new MoveTable(JSON.parse(readFileSync(new URL('./az_moves.json', import.meta.url))));
 const CAP = [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 3, 1];
@@ -78,6 +78,42 @@ for (let trial = 0; trial < 4000; ++trial) {
   const last = tbl.moveIdFor(1, 11, 0);  // opp played a single rank 11 ('9')... use 8 -> rank 8
   const sol = solveResponse(tbl, h, last, new Array(13).fill(1 / 13), null, 0, 0);
   ok(sol.moves.length === 1, `response returned ${sol.moves.length} moves`);
+}
+
+// 5) Series dominance: the game where the CPU led a single 10 from 3 8 8 9 10 10 K.
+{
+  const h = handOf([0, 1, 5, 2, 6, 1, 7, 2, 10, 1]);
+  const mv = tbl.moves[solveDominant(tbl, h, kPASS, new Array(13).fill(1))];
+  ok(mv.combo === 2 && (mv.rank === 8 || mv.rank === 10), `series lead got ${mv.combo} of ${mv.rank}`);
+}
+// 6) Only ranks they can hold count: from 3 4, no line beats every rank above 3,
+//    but every line is the same once they cannot hold the card in between.
+{
+  const h = handOf([0, 1, 2, 1]);   // 3, 5
+  const only = (i) => { const p = new Array(13).fill(0); p[i] = 1; return p; };
+  ok(solveDominant(tbl, h, kPASS, only(12)) !== null, 'one possible rank always has a best line');
+}
+// 7) Against the brute optimum: a dominant lead loses nothing against any possible rank.
+for (let trial = 0; trial < 1500; ++trial) {
+  const n = 2 + Math.floor(rand() * 7);
+  const pool = [];
+  for (let r = 0; r < 13; ++r) for (let k = 0; k < CAP[r]; ++k) pool.push(r);
+  for (let i = pool.length - 1; i > 0; --i) { const j = Math.floor(rand() * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]]; }
+  const h = new Array(13).fill(0);
+  for (let i = 0; i < n; ++i) h[pool[i]]++;
+  const possible = CAP.map(() => (rand() < 0.6 ? 1 : 0));
+  const first = solveDominant(tbl, h, kPASS, possible);
+  if (first === null) continue;
+  const mv = tbl.moves[first];
+  const rem = h.slice();
+  for (let r = 0; r < 13; ++r) rem[r] -= mv.cards[r];
+  for (let r = 0; r < 13; ++r) {
+    if (!possible[r]) continue;
+    memoMap.clear();
+    const after = sum(rem) === 0 ? -1 : (mv.combo === 1 && mv.rank < r + 3 ? sum(rem) : bruteBest(rem, r + 3));
+    memoMap.clear();
+    ok(after === bruteBest(h, r + 3), `dominant lead not optimal hand=${h} X=${r + 3}`);
+  }
 }
 
 if (fails === 0) console.log('web/opp1.js: ALL PASS (4000 brute-force hands + cases)');

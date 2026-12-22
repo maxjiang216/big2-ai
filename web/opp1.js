@@ -187,3 +187,39 @@ export function solveResponse(tbl, hand, lastMoveId, belief, table, myPts, oppPt
   }
   return { moves: bestMove === null ? [] : [bestMove], byDominance: false };
 }
+
+// Series play, where no belief or point margin should decide: the first move of a
+// line at least as good as every other line against every card they could hold
+// ("good": we win, or else keep fewer cards), or null when no line is. `possible`
+// is indexed like a belief; only which entries are non-zero matters.
+export function solveDominant(tbl, hand, lastMoveId, possible) {
+  const ranks = [];
+  for (let r = 0; r < 13; ++r) if (possible[r] > 0) ranks.push(r + 3);
+  if (!ranks.length) return null;
+  const kept = (plan, x) => Math.max(0, kBelow(plan, x) - 1);   // cards left; 0: we win
+  let total = 0;
+  for (let r = 0; r < 13; ++r) total += hand[r];
+
+  const lines = [];   // { move, cost: cards we keep, per possible rank }
+  if (lastMoveId === kPASS) {
+    for (const p of enumeratePlans(tbl, hand))
+      if (p.moves.length) lines.push({ move: p.moves[0], cost: ranks.map((x) => kept(p, x)) });
+  } else {
+    // Passing hands them the lead and the game, so it is never better than a reply.
+    for (const id of tbl.computeLegalMoves(hand, lastMoveId)) {
+      if (id === kPASS) continue;
+      const mv = tbl.moves[id];
+      const rem = hand.slice();
+      for (let r = 0; r < 13; ++r) rem[r] -= mv.cards[r];
+      const left = total - mv.total;
+      if (!left) return id;
+      for (const p of enumeratePlans(tbl, rem))
+        lines.push({ move: id, cost: ranks.map((x) =>
+          (mv.combo === COMBO_SINGLE && x > mv.rank ? left : kept(p, x))) });
+    }
+  }
+  if (!lines.length) return null;
+  const best = ranks.map((_, i) => Math.min(...lines.map((l) => l.cost[i])));
+  const line = lines.find((l) => l.cost.every((c, i) => c === best[i]));
+  return line ? line.move : null;
+}
