@@ -1,5 +1,6 @@
 'use strict';
 import { createReplay } from './replay.js';
+import { simulateHand, shareAnalyses, handPoints, signedPoints } from './simulate.js';
 import { makeCardEl, rankLabel, suitSymbol } from './cards.js';
 import { saveVerdict } from './verdicts.js';
 import {
@@ -32,6 +33,8 @@ const state = {
   lastMoveId: 0,
   /** Every turn of the current/last hand, for the post-game replay. */
   plies: [],
+  /** One entry per finished hand of the series: { actual, plies, sim, failed }. */
+  tally: [],
 };
 
 const replay = createReplay({ Big2, makeCardEl, saveVerdict });
@@ -94,19 +97,10 @@ function deal() {
 }
 
 // ─── Play Actions ─────────────────────────────────────────────────────────────
-function bonusPoints(remaining) {
-  if (remaining >= 16) return 50;
-  if (remaining === 15) return 40;
-  if (remaining === 14) return 30;
-  if (remaining === 13) return 20;
-  return 0;
-}
-
 function endGame(winner) {
   const loserRemaining = winner === 'player' ? state.cpu.length : state.player.length;
-  const bonus  = bonusPoints(loserRemaining);
-  // A high card-count bonus *replaces* the base score — it does not add to it.
-  const points = bonus > 0 ? bonus : loserRemaining;
+  const points = handPoints(loserRemaining);
+  const bonus  = points === loserRemaining ? 0 : points;
 
   pushHistory('system', winner === 'player' ? 'You won the hand.' : 'CPU won the hand.');
 
@@ -122,7 +116,65 @@ function endGame(winner) {
   // Pause on the final board (last move + revealed hands visible) until the
   // player clicks through to the result popup.
   state.gamePhase  = 'review';
+  queueSimulation();
 }
+
+// ─── "What if the CPU had your hand" ──────────────────────────────────────────
+// Each finished hand is replayed with the CPU in both seats. One hand at a time, one
+// move at a time, so a live CPU move waits for one search at most.
+let simChain = Promise.resolve();
+
+function queueSimulation() {
+  const tally = state.tally;
+  const entry = { actual: signedPoints(state.gameResult), plies: state.plies, sim: null, failed: false };
+  tally.push(entry);
+  const cancelled = () => state.tally !== tally;   // a new series
+  simChain = simChain.then(async () => {
+    if (cancelled()) return;
+    try {
+      entry.sim = await simulateHand(entry.plies[0], {
+        search: (req) => Big2.selectMove(req), cardsFor: Big2.cardsForMove, cancelled,
+      });
+      if (entry.sim) shareAnalyses(entry.plies, entry.sim.plies);
+    } catch (e) {
+      console.error(e);
+      entry.failed = true;
+    }
+    if (!cancelled() && (state.gamePhase === 'gameover' || state.gamePhase === 'series-over'))
+      renderOverlay();
+  });
+}
+
+const signed = (n) => (n > 0 ? '+' : n < 0 ? '−' : '') + Math.abs(n);
+
+// Lines for the result popups: this hand's comparison and the series totals.
+function luckHtml() {
+  const last = state.tally[state.tally.length - 1];
+  if (!last) return '';
+  let hand;
+  if (last.failed) hand = 'The CPU’s try with your cards failed (see the browser console).';
+  else if (!last.sim) hand = 'The CPU is now playing this hand with your cards…';
+  else {
+    const r = last.sim.result, par = signedPoints(r);
+    hand = `With your cards the CPU ${r.winner === 'player' ? 'won' : 'lost'} (<strong>${signed(par)}</strong>).
+      You: <strong>${signed(last.actual)}</strong>. Difference: <strong>${signed(last.actual - par)}</strong>.`;
+  }
+  const done = state.tally.filter((e) => e.sim);
+  const par = done.reduce((t, e) => t + signedPoints(e.sim.result), 0);
+  const actual = done.reduce((t, e) => t + e.actual, 0);
+  const series = !done.length ? '' : `<p class="overlay-sub">Series, ${done.length} of ${state.tally.length} hands compared:
+    cards <strong>${signed(par)}</strong>, your play <strong>${signed(actual - par)}</strong>,
+    total <strong>${signed(actual)}</strong></p>`;
+  return `<p class="overlay-sub">${hand}</p>${series}`;
+}
+
+function openSimulation() {
+  const last = state.tally[state.tally.length - 1];
+  if (last?.sim) replay.open(last.sim.plies, last.sim.result, null, 'If the CPU had your hand');
+}
+
+const simButton = () => (state.tally[state.tally.length - 1]?.sim
+  ? '<button id="sim-btn" class="btn btn-indigo">See CPU play your hand</button>' : '');
 
 function pushHistory(who, text) {
   state.history.push({ who, text });
@@ -482,15 +534,18 @@ function renderOverlay() {
         <span class="series-note">First to 50 pts wins series</span>
         <span>CPU: <strong>${state.cpuScore}</strong> pts</span>
       </div>
+      ${luckHtml()}
       <div class="overlay-btns">
         ${r.seriesWon
           ? `<button id="series-result-btn" class="btn btn-green">Series Result</button>`
           : `<button id="next-game-btn" class="btn btn-green">Next Game</button>
              <button id="new-series-btn" class="btn btn-gray">New Series</button>`}
         <button id="replay-btn-over" class="btn btn-indigo">Replay hand</button>
+        ${simButton()}
       </div>
     `;
     document.getElementById('replay-btn-over').addEventListener('click', openReplay);
+    document.getElementById('sim-btn')?.addEventListener('click', openSimulation);
     if (r.seriesWon) {
       document.getElementById('series-result-btn').addEventListener('click', () => {
         state.gamePhase = 'series-over';
@@ -510,12 +565,15 @@ function renderOverlay() {
         <span>You: <strong>${state.playerScore}</strong> pts</span>
         <span>CPU: <strong>${state.cpuScore}</strong> pts</span>
       </div>
+      ${luckHtml()}
       <div class="overlay-btns">
         <button id="new-series-btn2" class="btn btn-green">New Series</button>
         <button id="replay-btn-series" class="btn btn-indigo">Replay last hand</button>
+        ${simButton()}
       </div>
     `;
     document.getElementById('replay-btn-series').addEventListener('click', openReplay);
+    document.getElementById('sim-btn')?.addEventListener('click', openSimulation);
     document.getElementById('new-series-btn2').addEventListener('click', newSeries);
   }
 }
@@ -638,6 +696,7 @@ function newSeries() {
   state.cpuScore    = 0;
   state.lastWinner  = null;
   state.gameResult  = null;
+  state.tally       = [];
   state.gamePhase   = 'menu';
   state.showRules   = false;
   state.history     = [];
