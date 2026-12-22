@@ -30,7 +30,7 @@ ort.env.wasm.numThreads = 1;
 
 // The query string names the net: vercel.json caches model.onnx as immutable, so a new
 // net needs a new URL or returning visitors keep the old one. Bump it on every export.
-const MODEL_URL = new URL('./model.onnx?v=gen20', import.meta.url).href;
+const MODEL_URL = new URL('./model.onnx?v=gen33', import.meta.url).href;
 const MOVES_URL = new URL('./az_moves.json', import.meta.url).href;
 const SERIES_URL = new URL('./series_v_gen5.json', import.meta.url).href;
 const DEFAULT_SIMS = 500;
