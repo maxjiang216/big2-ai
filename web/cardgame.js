@@ -531,6 +531,7 @@ function renderBoard() {
 
   // Trick area
   renderTrick(state.current, document.getElementById('current-trick'));
+  ui('discard-pile').hidden = false;
   renderDiscard(state.discard, state.current);
   const label = document.getElementById('trick-label');
   if (reviewing) {
@@ -862,7 +863,7 @@ function toMenu() {
   ui('player-hand').replaceChildren();
   ui('cpu-hand').replaceChildren();
   ui('current-trick').replaceChildren();
-  renderDiscard(Array(13).fill(0), []);
+  ui('discard-pile').hidden = true;
   ui('turn-indicator').textContent = 'Choose a game';
   ui('trick-label').textContent = 'Waiting for play';
   for (const id of ['play-btn', 'pass-btn', 'clear-btn']) ui(id).disabled = true;

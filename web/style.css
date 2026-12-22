@@ -675,26 +675,30 @@ nav span { color: #9ca3af; }
 #discard-size {color:#dcfce7;white-space:nowrap}
 .discard-ranks {display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px}
 .discard-rank {display:grid;justify-items:center;gap:1px;min-width:0}
-.discard-card {
-  display:grid;
-  justify-items:center;
-  align-content:center;
-  width:100%;
-  max-width:22px;
-  height:27px;
-  background:#f8fafc;
-  color:#111827;
-  border:1px solid #cbd5e1;
-  border-radius:4px;
-  box-shadow:0 2px 3px #0005;
-  font-size:.66rem;
-  font-weight:700;
-  line-height:1;
+#trick-area:has(#discard-pile[hidden]) {grid-template-columns:1fr}
+.discard-rank:nth-child(11) {grid-column:2}
+.discard-rank {container-type:inline-size;grid-template-rows:auto auto}
+.discard-rank .card {
+  zoom:.22;
+  cursor:default;
 }
-.discard-spade {font-size:.72rem}
+@container (min-width:19px) {
+  .discard-rank .card {zoom:.27}
+}
+@container (min-width:23px) {
+  .discard-rank .card {zoom:.32}
+}
 .discard-count {font-weight:600;font-variant-numeric:tabular-nums}
-.discard-rank.empty .discard-card {opacity:.58;box-shadow:none}
 .discard-rank.empty .discard-count {color:#bbf7d0}
+
+.card:not(.card-back) {
+  background:linear-gradient(145deg,#fff 40%,#faf7ed);
+  outline:1px solid #15294c16;
+  outline-offset:-3px;
+}
+.card-art {position:absolute;width:58%;left:21%;top:22%;pointer-events:none}
+.card .corner .r {font-family:Georgia,serif;font-weight:bold}
+.card .center-suit {font-family:Georgia,serif}
 
 /* Engine controls shared by play and review */
 .engine-switch {display:inline-flex;align-items:center;gap:8px;font-weight:600;cursor:pointer}
