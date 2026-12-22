@@ -234,6 +234,7 @@ const ui = id => document.getElementById(id);
 let hintEngine, hintReady, hintJob, hintInfo, hintPosition;
 let frameSizeObserver;
 let analysisOpening = 0;
+let infiniteLiveSearch = false;
 let hoveredHint, focusedHint;
 
 function previewHint() {
@@ -275,7 +276,7 @@ function showHints() {
 async function refreshHints() {
   const enabled = ui('live-engine').checked && state.gamePhase === 'play' && state.turn;
   const key = enabled ? state.moveHistory.join(',') : null;
-  const infinite = ui('live-depth').value === 'infinite';
+  const infinite = infiniteLiveSearch;
   if (hintPosition?.plies === state.plies && hintPosition.key === key && hintPosition.infinite === infinite) return;
   hintJob?.cancel();
   const position = { plies: state.plies, key, infinite };
@@ -966,7 +967,13 @@ ui('next-series-hand').addEventListener('click', startGame);
 ui('sidebar-rules').addEventListener('click', showRulesOverlay);
 ui('close-analysis').addEventListener('click', closeAnalysis);
 ui('live-top').addEventListener('change', showHints);
-ui('live-depth').addEventListener('change', refreshHints);
+ui('live-depth').addEventListener('click', () => {
+  const button = ui('live-depth');
+  infiniteLiveSearch = !infiniteLiveSearch;
+  button.setAttribute('aria-pressed', String(infiniteLiveSearch));
+  button.textContent = infiniteLiveSearch ? 'Infinite' : 'Quick';
+  refreshHints();
+});
 ui('live-moves').addEventListener('pointerleave', () => {
   if (focusedHint == null) showHints();
 });

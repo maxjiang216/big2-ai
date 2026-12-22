@@ -107,3 +107,16 @@ body > nav {max-width:none}
   font-size:1rem;
   box-shadow:0 0 0 2px #86efac;
 }
+
+#live-depth {
+  min-width:5.5em;
+  padding:4px 9px;
+  border:1px solid #475569;
+  border-radius:6px;
+  background:#111827;
+  color:#f3f4f6;
+  font:inherit;
+  cursor:pointer;
+}
+#live-depth[aria-pressed=true] {background:#064e3b;border-color:#15805d}
+#live-depth:focus-visible {outline:2px solid #fde68a;outline-offset:2px}
