@@ -243,8 +243,13 @@ function showHints() {
   ui('live-moves').replaceChildren(...rankedMoves(hintInfo).slice(0, n).map((candidate, i) => {
     const item = document.createElement('li');
     const value = candidate.checked ? candidate.value ?? (i === 0 ? hintInfo.value : null) : null;
-    item.textContent = moveNotation(Big2.move(candidate.moveId)) + ' · ' +
-      (value === null ? 'unchecked' : (100 * value).toFixed(1) + '%');
+    const rank = document.createElement('span');
+    rank.textContent = String(i + 1);
+    const move = document.createElement('strong');
+    move.textContent = moveNotation(Big2.move(candidate.moveId));
+    const chance = document.createElement('span');
+    chance.textContent = value === null ? 'Unchecked' : (100 * value).toFixed(1) + '%';
+    item.append(rank, move, chance);
     return item;
   }));
 }

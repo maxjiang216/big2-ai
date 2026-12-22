@@ -83,10 +83,10 @@
 
   <aside id="history-panel" aria-label="Engine and move record">
     <div class="history-header"><h2>Engine</h2>
-      <label><input id="live-engine" type="checkbox" role="switch"> On</label>
+      <label class="engine-switch"><input id="live-engine" type="checkbox" role="switch" aria-label="Engine"></label>
     </div>
     <div id="live-engine-panel" hidden>
-      <label>Top moves <input id="live-top" type="number" min="1" max="20" value="5"></label>
+      <label class="engine-count">Top moves <select id="live-top"><option value="1">1</option><option value="3">3</option><option value="5" selected>5</option><option value="10">10</option><option value="15">15</option><option value="20">20</option></select></label>
       <p id="live-status"></p>
       <ol id="live-moves"></ol>
     </div>

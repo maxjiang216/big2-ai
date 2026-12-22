@@ -41,9 +41,18 @@ body > nav {max-width:none}
 #ai-loading .ai-loading-card {padding:8px 0;gap:6px;align-items:stretch}
 #ai-loading h1, #ai-loading .ai-loading-note {display:none}
 #live-engine-panel {padding:10px 14px}
-#live-engine-panel ol {padding-left:1.45rem}
-#live-engine-panel li {padding:3px 0}
-#live-top {width:3.5rem}
+#live-moves {display:grid;gap:4px;list-style:none}
+#live-moves li {
+  display:grid;
+  grid-template-columns:1.25rem minmax(0,1fr) auto;
+  gap:8px;
+  padding:6px 8px;
+  background:#111827;
+  border-radius:6px;
+}
+#live-moves li:first-child {background:#064e3b;color:#ecfdf5}
+#live-moves li span:first-child {color:#a7f3d0}
+#live-moves li span:last-child {font-variant-numeric:tabular-nums}
 #live-status {color:#d1d5db;margin:6px 0}
 .move-entry {width:100%;padding:5px 8px;text-align:left;color:inherit;background:#111827;border:1px solid #374151;border-radius:5px;font:inherit}
 .move-entry:enabled {cursor:pointer}

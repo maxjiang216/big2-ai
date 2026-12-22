@@ -664,3 +664,39 @@ nav span { color: #9ca3af; }
 .discard-pile summary {cursor: pointer}
 #discard-size {float: right;color: #cbd5e1}
 #discard-ranks {margin: 8px 0 0;color: #cbd5e1}
+
+/* Engine controls shared by play and review */
+.engine-switch {display:inline-flex;align-items:center;gap:8px;font-weight:600;cursor:pointer}
+.engine-count {display:inline-flex;align-items:center;gap:10px;color:#cbd5e1;font-size:.84rem}
+.engine-count select {
+  background:#111827;
+  color:#f3f4f6;
+  border:1px solid #475569;
+  border-radius:6px;
+  padding:4px 6px;
+  font:inherit;
+  cursor:pointer;
+}
+.engine-switch input:focus-visible, .engine-count select:focus-visible {
+  outline:2px solid #fde68a;
+  outline-offset:3px;
+}
+.engine-switch input {
+  appearance: none;
+  position: relative;
+  width: 2.5rem;
+  height: 1.375rem;
+  border-radius: 1rem;
+  background: #475569;
+  cursor: pointer;
+}
+.engine-switch input:checked {background: #15803d}
+.engine-switch input::after {
+  content: '';
+  position: absolute;
+  inset: 3px auto 3px 3px;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: white;
+}
+.engine-switch input:checked::after {inset-inline: auto 3px}

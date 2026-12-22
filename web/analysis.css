@@ -25,32 +25,11 @@ meter {width:100%;height:24px}
 
 #cpu-hand {padding-top:24px}
 #cpu-hand, #player-hand {justify-content:safe center}
-.engine-switch {display:flex;align-items:center;gap:8px;font-weight:600;cursor:pointer}
-.engine-switch input {width:1.25rem;height:1.25rem;accent-color:#22c55e}
 #settings, #outcomes {padding:10px 0}
 #settings label {display:inline-block;margin:8px 8px 0 0}
 #look-limit {width:6em}
 #outcome-values {font-size:.88rem;line-height:1.6}
 
-.engine-switch input {
-  appearance: none;
-  position: relative;
-  width: 2.5rem;
-  height: 1.375rem;
-  border-radius: 1rem;
-  background: #475569;
-  cursor: pointer;
-}
-.engine-switch input:checked {background: #15803d}
-.engine-switch input::after {
-  content: '';
-  position: absolute;
-  inset: 3px auto 3px 3px;
-  aspect-ratio: 1;
-  border-radius: 50%;
-  background: white;
-}
-.engine-switch input:checked::after {inset-inline: auto 3px}
 
 body.embedded-analysis {padding:0;min-height:0}
 .embedded-analysis nav {display:none}
