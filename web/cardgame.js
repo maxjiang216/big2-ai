@@ -164,29 +164,27 @@ const signed = (n) => (n > 0 ? '+' : n < 0 ? '−' : '') + Math.abs(n);
 function luckHtml() {
   const last = state.tally[state.tally.length - 1];
   if (!last) return '';
-  const single = state.mode === 'single';
+  const compared = state.tally.filter(entry => entry.sim);
+  if (state.mode === 'series') {
+    if (!compared.length) {
+      return '<p class="overlay-sub">' + (last.failed ? 'Series comparison unavailable.' : 'Calculating series delta…') + '</p>';
+    }
+    const delta = compared.reduce((total, entry) => total + entry.actual - signedPoints(entry.sim.result), 0);
+    const pending = compared.length < state.tally.length
+      ? ` <small>(${compared.length} of ${state.tally.length} hands compared)</small>` : '';
+    return `<p class="overlay-sub">Series delta vs. CPU with your cards <strong>${signed(delta)} pts</strong>${pending}</p>`;
+  }
   let hand;
   if (last.failed) hand = 'The CPU’s try with your cards failed (see the browser console).';
   else if (!last.sim) hand = 'The CPU is now playing this hand with your cards…';
   else {
-    const r = last.sim.result, par = signedPoints(r);
-    hand = single ? `With your cards the CPU ${r.winner === 'player' ? 'won' : 'lost'}${r.winner === state.gameResult.winner ? ' too' : ''}.`
-      : `With your cards the CPU ${r.winner === 'player' ? 'won' : 'lost'} (<strong>${signed(par)}</strong>).
-      You: <strong>${signed(last.actual)}</strong>. Difference: <strong>${signed(last.actual - par)}</strong>.`;
+    const winner = last.sim.result.winner;
+    hand = `With your cards the CPU ${winner === 'player' ? 'won' : 'lost'}${winner === state.gameResult.winner ? ' too' : ''}.`;
   }
-  const done = state.tally.filter((e) => e.sim);
-  if (single) {
-    const won = (f) => done.filter((e) => f(e) > 0).length;
-    return `<p class="overlay-sub">${hand}</p>` + (!done.length ? '' :
-      `<p class="overlay-sub">${done.length} of ${state.tally.length} games compared: you won
-        <strong>${won((e) => e.actual)}</strong>, the CPU with your cards <strong>${won((e) => signedPoints(e.sim.result))}</strong></p>`);
-  }
-  const par = done.reduce((t, e) => t + signedPoints(e.sim.result), 0);
-  const actual = done.reduce((t, e) => t + e.actual, 0);
-  const series = !done.length ? '' : `<p class="overlay-sub">Series, ${done.length} of ${state.tally.length} hands compared:
-    cards <strong>${signed(par)}</strong>, your play <strong>${signed(actual - par)}</strong>,
-    total <strong>${signed(actual)}</strong></p>`;
-  return `<p class="overlay-sub">${hand}</p>${series}`;
+  const won = score => compared.filter(entry => score(entry) > 0).length;
+  return `<p class="overlay-sub">${hand}</p>` + (!compared.length ? '' :
+    `<p class="overlay-sub">${compared.length} of ${state.tally.length} games compared: you won
+      <strong>${won(entry => entry.actual)}</strong>, the CPU with your cards <strong>${won(entry => signedPoints(entry.sim.result))}</strong></p>`);
 }
 
 function openSimulation() {
@@ -643,6 +641,8 @@ function renderAll() {
 function renderOverlay() {
   const overlay = document.getElementById('overlay');
   const content = document.getElementById('overlay-content');
+  ui('next-series-hand').hidden = state.mode !== 'series' || !state.gameResult ||
+    state.gameResult.seriesWon || !['review', 'gameover'].includes(state.gamePhase);
 
   const host = state.showRules ? document.getElementById('layout') : document.getElementById('game-board');
   if (overlay.parentElement !== host) host.appendChild(overlay);
@@ -686,7 +686,7 @@ function renderOverlay() {
       <div class="overlay-btns">
         ${r.seriesWon
           ? `<button id="series-result-btn" class="btn btn-green">Series Result</button>`
-          : `<button id="next-game-btn" class="btn btn-green">${single ? 'Play Again' : 'Next Game'}</button>
+          : `${single ? '<button id="next-game-btn" class="btn btn-green">Play Again</button>' : ''}
              <button id="menu-btn" class="btn btn-gray">${single ? 'Menu' : 'Quit Series'}</button>`}
         <button id="replay-btn-over" class="btn btn-indigo">Replay hand</button>
         <button id="analysis-btn" class="btn btn-indigo">Analyse</button>
@@ -702,7 +702,7 @@ function renderOverlay() {
         renderOverlay();
       });
     } else {
-      document.getElementById('next-game-btn').addEventListener('click', startGame);
+      document.getElementById('next-game-btn')?.addEventListener('click', startGame);
       document.getElementById('menu-btn').addEventListener('click', toMenu);
     }
 
@@ -956,6 +956,7 @@ document.getElementById('replay-btn').addEventListener('click', openReplay);
 
 ui('start-single').addEventListener('click', () => begin('single'));
 ui('start-series').addEventListener('click', () => begin('series'));
+ui('next-series-hand').addEventListener('click', startGame);
 ui('sidebar-rules').addEventListener('click', showRulesOverlay);
 ui('close-analysis').addEventListener('click', closeAnalysis);
 ui('live-top').addEventListener('change', showHints);

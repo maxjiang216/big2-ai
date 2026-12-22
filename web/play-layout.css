@@ -100,3 +100,9 @@ body > nav {max-width:none}
 #overlay.board-result .overlay-btns {flex-wrap:wrap}
 #overlay.board-result .overlay-btns .btn {padding:9px 14px;font-size:.9rem}
 #layout.play-layout #result-btn {display:none!important}
+
+#next-series-hand {
+  padding:12px;
+  font-size:1rem;
+  box-shadow:0 0 0 2px #86efac;
+}

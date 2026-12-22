@@ -158,7 +158,7 @@ export function createReplay({ Big2, makeCardEl, saveVerdict = null }) {
       if (!p.analyses) p.analyses = p.info ? [{ label: 'In game', info: p.info }] : [];
       p.shown = p.shown ?? 0;
     }
-    at = review ? review.at : Math.max(0, plies.findIndex((p) => p.who === 'cpu'));
+    at = review ? review.at : 0;
     picked = null; showAll = false; error = '';
     root.classList.remove('hidden');
     render();

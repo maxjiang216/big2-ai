@@ -97,6 +97,11 @@ for (let g = 0; g < 2; ++g) {
 }
 await until(() => /the CPU with your cards/.test(popup()), 'the comparison');
 byId.get('replay-btn-over').click();   // the replay opens and draws
+{
+  const replay = byId.get('replay');
+  assert.match(replay.querySelector('.replay-num').words().trim(), /^1 \/ /);
+  if (!/chance of winning/.test(replay.words())) replay.querySelector('.replay-nav').children[2].click();
+}
 assert.match(byId.get('replay').words(), /chance of winning this hand/);
 assert.doesNotMatch(byId.get('replay').words(), /undefined|NaN/);
 byId.get('autoanalyse').checked = false;
@@ -121,10 +126,16 @@ for (;;) {
   assert.ok(live.length && live.every((a) => a.info.net === (before[0] === 49 && before[1] === 49 ? 'single' : 'series')));
   leader = r.won;
   if (you >= 50 || cpu >= 50) break;
-  byId.get('next-game-btn').click();
+  assert.equal(byId.get('next-series-hand').hidden, false);
+  byId.get('next-series-hand').click();
 }
 byId.get('replay-btn-over').click();
 {
+{
+  const replay = byId.get('replay');
+  assert.match(replay.querySelector('.replay-num').words().trim(), /^1 \/ /);
+  if (!/chance of winning/.test(replay.words())) replay.querySelector('.replay-nav').children[2].click();
+}
   const w = byId.get('replay').words();
   assert.match(w, /chance of winning the series/);
   assert.doesNotMatch(w, /undefined|NaN/);
