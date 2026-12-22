@@ -1,11 +1,13 @@
 const ranks = ['3','4','5','6','7','8','9','0','J','Q','K','A','2'];
 
+const rank = value => value === 2 ? '2' : ranks[value - 3];
+
 export function moveNotation(move) {
   if (!move.total) return '–';
+  if (move.combo === 4) return rank(move.rank).repeat(3) + rank(move.aux).repeat(2);
   if (move.combo >= 6) {
     const copies = move.combo <= 14 ? 1 : move.combo <= 21 ? 2 : 3;
     const low = move.rank - move.total / copies + 1;
-    const rank = value => value === 2 ? '2' : ranks[value - 3];
     const separator = move.rank - low === 1 ? "" : "-";
     return rank(low).repeat(copies) + separator + rank(move.rank).repeat(copies);
   }
