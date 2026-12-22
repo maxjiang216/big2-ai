@@ -1,6 +1,6 @@
 #layout.play-layout {
   display: grid;
-  grid-template-columns: minmax(170px, 205px) minmax(0, 1fr) minmax(235px, 290px);
+  grid-template-columns: minmax(232px, 252px) minmax(0, 1fr) minmax(235px, 290px);
   align-items: start;
   max-width: 1450px;
 }
@@ -10,10 +10,30 @@
   border: 1px solid #374151;
   border-radius: 12px;
 }
-#game-sidebar {padding: 14px;display:grid;gap:12px}
+#game-sidebar {
+  display: grid;
+  gap: 18px;
+  padding: 20px;
+}
+#game-sidebar h1 {line-height:1.15}
+#game-sidebar > label {
+  display:grid;
+  grid-template-columns:auto minmax(0, 1fr);
+  align-items:start;
+  gap:8px;
+  padding-top:14px;
+  border-top:1px solid #374151;
+  line-height:1.4;
+}
+#game-sidebar > label input {margin-top:.2em}
 #game-sidebar label, #live-engine-panel {font-size:.86rem}
 #game-sidebar input, #history-panel input {accent-color:#22c55e}
-.game-actions {display:grid;gap:8px}
+.game-actions {display:grid;gap:10px}
+.game-actions .btn {
+  min-width:0;
+  padding:10px 12px;
+  white-space:normal;
+}
 #history-panel {width:auto}
 #overlay.sidebar-result {display:none}
 #ai-loading {position:static;background:none;display:block}
