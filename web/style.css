@@ -700,3 +700,15 @@ nav span { color: #9ca3af; }
   background: white;
 }
 .engine-switch input:checked::after {inset-inline: auto 3px}
+
+.engine-rank {font-size:.75em;color:#cbd5e1}
+.engine-chance {text-align:right;font-variant-numeric:tabular-nums}
+.card.move-preview {
+  transform:translateY(-10px);
+  box-shadow:0 0 0 2px #7dd3fc, 0 5px 16px #0008;
+  z-index:9;
+}
+.card.selected.move-preview {
+  transform:translateY(-18px);
+  box-shadow:0 0 0 2px #fbbf24, 0 0 0 4px #7dd3fc, 0 5px 16px #0008;
+}

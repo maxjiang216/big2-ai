@@ -3,7 +3,7 @@ import { moveNotation } from './move-record.js';
 import engine from './ai.js';
 import { moveLabel, requestForPly, cardCounts } from './replay.js';
 import { mostLikelyHand } from './belief.js';
-import { rankLabel, makeCardEl } from './cards.js';
+import { rankLabel, makeCardEl, previewHand } from './cards.js';
 import { loadHand, legal, advance, perspective, grade } from './positions.js';
 
 const $ = id => document.getElementById(id);
@@ -20,6 +20,16 @@ const launch = new URLSearchParams(location.hash.slice(1));
 const embedded = launch.get('embed') === '1';
 if (embedded) document.body.classList.add('embedded-analysis');
 let main = [], branches = [], current, side = 'player', running = launch.get('engine') === '1';
+let hoveredMove, focusedMove;
+
+function previewAnalysisMove() {
+  if (!current) return;
+  const id = running ? hoveredMove ?? focusedMove : null;
+  const hand = $(current.who + '-hand');
+  hand.classList.toggle('previewing-move', id != null);
+  previewHand(hand, current[current.who + 'Hand'], id == null ? null : engine.cardsForMove(id));
+}
+
 let job, reviewing = false, generation = 0, all = false, selected, order = [];
 const moves = $('moves');
 const chance = p => p.info ? perspective(p.info.value,p.who,side) : null;
@@ -78,6 +88,7 @@ function drawHands(p) {
     }
     $(`${who}-hand`).replaceChildren(fan);
   }
+  previewAnalysisMove();
   $('cpu-info').textContent = 'CPU · ' + p.cpuHand.length + ' cards';
   $('trick-label').textContent = p.lastMove ? label(p.lastMove) : 'Open lead';
   const tableCards = p.trick ?? [];
@@ -124,14 +135,18 @@ function draw() {
     const rank = list.findIndex(c=>c.moveId===id), c = list[rank];
     if (!c) return;
     const b = moves.children[i] || moves.appendChild(button('',null));
+    b.onpointerenter = () => { hoveredMove = id; previewAnalysisMove(); };
+    b.onpointerleave = () => { hoveredMove = null; previewAnalysisMove(); };
+    b.onfocus = () => { focusedMove = id; previewAnalysisMove(); };
+    b.onblur = () => { focusedMove = null; previewAnalysisMove(); };
     b.onclick = ()=>{ selected=id; $('choice').value=id; draw(); };
     b.setAttribute('aria-pressed',String(selected===id));
     const best = id === info.moveId;
     b.className = best ? 'best' : '';
     const loss = result(p)?.loss;
     const chips = engine.cardsForMove(id).map((n,r)=>('<i>'+rankLabel((r+2)%13+1)+'</i>').repeat(n)).join('');
-    b.innerHTML = '<span>#'+(rank+1)+' '+label(id)+'<small>'+chips+'</small></span>'+
-      '<span>'+pct(c.checked ? (c.value ?? (best ? info.value : null)) : null)+'<small>'+c.visits+' looks</small></span>'+
+    b.innerHTML = '<span><small class="engine-rank">'+(rank+1)+'.</small> '+label(id)+'<small>'+chips+'</small></span>'+
+      '<span class="engine-chance">'+pct(c.checked ? (c.value ?? (best ? info.value : null)) : null)+'<small>'+c.visits+' looks</small></span>'+
       '<span>'+(best?'★ Best ':'')+(id===p.moveId?'Played '+(loss==null?'':'−'+(loss*100).toFixed(2)+' pp'):'')+
       '<small>'+(c.omitted?'Unsearched':c.checked?'Checked':'Partial')+'</small></span>';
   });
@@ -223,6 +238,7 @@ function go(p, startSearch = true) {
   current = p;
   if (old) updateRecord(old);
   selected = null;
+  hoveredMove = focusedMove = null;
   order = [];
   all = false;
   moves.replaceChildren();

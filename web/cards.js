@@ -1,4 +1,4 @@
-'use strict';
+import { numToIdx } from './rules.js';
 // Drawing one playing card. Shared by the game and the review page.
 
 export function rankLabel(n) {
@@ -37,4 +37,15 @@ export function makeCardEl(card, small, faceDown) {
     `<span class="center-suit">${s}</span>` +
     `<span class="corner br"><span class="r">${r}</span><span class="s">${s}</span></span>`;
   return el;
+}
+
+// Preview one legal combination on a rendered hand without changing selection.
+export function previewHand(container, cards, counts) {
+  const needed = counts?.slice();
+  const fan = container.children[0];
+  if (!fan) return;
+  for (const [index, card] of cards.entries()) {
+    const highlighted = !!needed && needed[numToIdx(card.number)]-- > 0;
+    fan.children[index]?.classList.toggle('move-preview', highlighted);
+  }
 }

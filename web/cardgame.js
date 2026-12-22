@@ -4,7 +4,7 @@ import { moveNotation, rankedMoves } from './move-record.js';
 import { renderDiscard } from './discard.js';
 import { createReplay } from './replay.js';
 import { simulateHand, shareAnalyses, handPoints, signedPoints } from './simulate.js';
-import { makeCardEl, rankLabel, suitSymbol } from './cards.js';
+import { makeCardEl, previewHand, rankLabel, suitSymbol } from './cards.js';
 import { saveVerdict } from './verdicts.js';
 import {
   numToIdx, idxToNum, countsFromCards, sortHand, playType, validPlay,
@@ -236,20 +236,38 @@ const ui = id => document.getElementById(id);
 let hintEngine, hintReady, hintJob, hintInfo, hintPosition;
 let frameSizeObserver;
 let analysisOpening = 0;
+let hoveredHint, focusedHint;
+
+function previewHint() {
+  const id = hoveredHint ?? focusedHint;
+  previewHand(ui('player-hand'), state.player, id == null ? null : Big2.cardsForMove(id));
+}
 
 function showHints() {
+  hoveredHint = focusedHint = null;
+  previewHint();
   ui('live-engine-panel').hidden = !ui('live-engine').checked;
   const n = Math.min(20, Math.max(1, Math.trunc(Number(ui('live-top').value)) || 5));
   ui('live-moves').replaceChildren(...rankedMoves(hintInfo).slice(0, n).map((candidate, i) => {
     const item = document.createElement('li');
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.className = 'engine-move';
+    row.onpointerenter = () => { hoveredHint = candidate.moveId; previewHint(); };
+    row.onpointerleave = () => { hoveredHint = null; previewHint(); };
+    row.onfocus = () => { focusedHint = candidate.moveId; previewHint(); };
+    row.onblur = () => { focusedHint = null; previewHint(); };
     const value = candidate.checked ? candidate.value ?? (i === 0 ? hintInfo.value : null) : null;
     const rank = document.createElement('span');
-    rank.textContent = String(i + 1);
+    rank.className = 'engine-rank';
+    rank.textContent = (i + 1) + '.';
     const move = document.createElement('strong');
     move.textContent = moveNotation(Big2.move(candidate.moveId));
     const chance = document.createElement('span');
+    chance.className = 'engine-chance';
     chance.textContent = value === null ? 'Unchecked' : (100 * value).toFixed(1) + '%';
-    item.append(rank, move, chance);
+    row.append(rank, move, chance);
+    item.append(row);
     return item;
   }));
 }
@@ -552,6 +570,8 @@ function renderBoard() {
     state.invalidMove = false;
     renderBoard();
   });
+
+  previewHint();
 
   // Button states: normal controls during play, a single "see result" in review.
   const playBtn   = document.getElementById('play-btn');
