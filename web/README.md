@@ -24,6 +24,7 @@ web/
   mcts.js           # plain-tree MCTS — port of src/players/az_search/az_search.cpp
   opp1.js           # exact opp-1-card endgame solver — port of src/core/opp1_solver
   replay.js         # post-game replay: both hands open, what the CPU's search was thinking
+  simulate.js       # after each hand, the CPU plays the same deal from both seats (card luck vs play)
   worker.js         # Web Worker: ONNX Runtime Web (WASM) + MCTS, runs the net per leaf
   model.onnx        # az_seq champion exported to ONNX (nn/export_az_seq_onnx.py)
   az_moves.json     # per-move static table (bin/az_moves_gen) — C++ single source of truth
