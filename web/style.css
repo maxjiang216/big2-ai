@@ -651,3 +651,16 @@ nav span { color: #9ca3af; }
 .replay-heat td.truth { outline: 2px solid #fbbf24; outline-offset: -2px; }
 .replay-heat td.na { background: #111827; }
 .replay-guess-line { margin-top: 4px; font-size: 0.9em; }
+
+/* Discard pile shared by play and analysis */
+.discard-pile {
+  padding: 8px 12px;
+  background: #1f2937;
+  border: 1px solid #374151;
+  border-radius: 8px;
+  color: #e5e7eb;
+  font-size: .85rem;
+}
+.discard-pile summary {cursor: pointer}
+#discard-size {float: right;color: #cbd5e1}
+#discard-ranks {margin: 8px 0 0;color: #cbd5e1}

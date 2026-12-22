@@ -197,10 +197,11 @@ export function createReplay({ Big2, makeCardEl, saveVerdict = null }) {
   const isOpen = () => !root.classList.contains('hidden');
 
   document.addEventListener('keydown', (e) => {
-    if (!isOpen() || e.target.tagName === 'INPUT') return;
-    if (e.key === 'ArrowLeft') go(at - 1);
+    if (e.defaultPrevented || !isOpen()) return;
+    if (e.key === 'Escape' && !review) close();
+    else if (e.target?.tagName === 'INPUT') return;
+    else if (e.key === 'ArrowLeft') go(at - 1);
     else if (e.key === 'ArrowRight') go(at + 1);
-    else if (e.key === 'Escape' && !review) close();
     else return;
     e.preventDefault();
   });

@@ -1,6 +1,7 @@
 'use strict';
 import { createEngine } from './ai.js';
 import { moveNotation, rankedMoves } from './move-record.js';
+import { renderDiscard } from './discard.js';
 import { createReplay } from './replay.js';
 import { simulateHand, shareAnalyses, handPoints, signedPoints } from './simulate.js';
 import { makeCardEl, rankLabel, suitSymbol } from './cards.js';
@@ -507,6 +508,7 @@ function renderBoard() {
 
   // Trick area
   renderTrick(state.current, document.getElementById('current-trick'));
+  renderDiscard(state.discard, state.current);
   const label = document.getElementById('trick-label');
   if (reviewing) {
     const winner = state.gameResult && state.gameResult.winner === 'player' ? 'You' : 'CPU';
@@ -550,10 +552,9 @@ function renderBoard() {
   const playBtn   = document.getElementById('play-btn');
   const passBtn   = document.getElementById('pass-btn');
   const clearBtn  = document.getElementById('clear-btn');
-  const rulesBtn  = document.getElementById('rules-btn');
   const resultBtn = document.getElementById('result-btn');
   document.getElementById('replay-btn').style.display = reviewing ? '' : 'none';
-  [playBtn, passBtn, clearBtn, rulesBtn].forEach(b => {
+  [playBtn, passBtn, clearBtn].forEach(b => {
     b.style.display = reviewing ? 'none' : '';
   });
   resultBtn.style.display = reviewing ? '' : 'none';
@@ -836,6 +837,7 @@ function toMenu() {
   ui('player-hand').replaceChildren();
   ui('cpu-hand').replaceChildren();
   ui('current-trick').replaceChildren();
+  renderDiscard(Array(13).fill(0), []);
   ui('turn-indicator').textContent = 'Choose a game';
   ui('trick-label').textContent = 'Waiting for play';
   for (const id of ['play-btn', 'pass-btn', 'clear-btn']) ui(id).disabled = true;
@@ -906,8 +908,6 @@ document.getElementById('clear-btn').addEventListener('click', () => {
   renderBoard();
 });
 
-document.getElementById('rules-btn').addEventListener('click', showRulesOverlay);
-
 document.getElementById('result-btn').addEventListener('click', () => {
   if (state.gamePhase !== 'review') return;
   state.gamePhase = 'gameover';
@@ -937,6 +937,12 @@ ui('analysis-frame').addEventListener('load', () => {
 });
 
 document.addEventListener('keydown', e => {
+  if (e.defaultPrevented) return;
+  if (e.key === 'Escape' && state.showRules) {
+    e.preventDefault();
+    hideRulesOverlay();
+    return;
+  }
   if (state.showRules || replay.isOpen() || !ui('analysis-frame').hidden ||
       ['BUTTON', 'INPUT', 'SELECT', 'SUMMARY'].includes(e.target?.tagName)) return;  // replay has its own keys
   if (state.gamePhase === 'review' && (e.key === ' ' || e.key === 'Enter')) {

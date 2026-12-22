@@ -1,3 +1,4 @@
+import { renderDiscard } from './discard.js';
 import { moveNotation } from './move-record.js';
 import engine from './ai.js';
 import { moveLabel, requestForPly, cardCounts } from './replay.js';
@@ -79,7 +80,9 @@ function drawHands(p) {
   }
   $('cpu-info').textContent = 'CPU · ' + p.cpuHand.length + ' cards';
   $('trick-label').textContent = p.lastMove ? label(p.lastMove) : 'Open lead';
-  $('current-trick').replaceChildren(...(p.trick ?? []).map(card => makeCardEl(card, true)));
+  const tableCards = p.trick ?? [];
+  $('current-trick').replaceChildren(...tableCards.map(card => makeCardEl(card, true)));
+  renderDiscard(p.discard, tableCards);
   $('turn-indicator').textContent = p.winner ? seat(p.winner) + ' won' : seat(p.who) + ' to play';
   $('turn-indicator').className = p.who === 'cpu' ? 'cpu-turn' : 'your-turn';
   const guess = p.probs && mostLikelyHand(p.probs,requestForPly(p).oppCount,counts.map(c=>c.unseen));
