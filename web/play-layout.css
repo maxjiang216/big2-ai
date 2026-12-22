@@ -51,6 +51,7 @@ body > nav {max-width:none}
 #ai-loading #ai-progress-track {width:100%}
 #ai-loading h1, #ai-loading .ai-loading-note {display:none}
 #live-engine-panel {padding:10px 14px}
+#live-engine-panel .engine-count {display:flex;justify-content:space-between;margin-bottom:6px}
 #live-moves {display:grid;gap:4px;list-style:none}
 #live-moves .engine-move {
   display:grid;

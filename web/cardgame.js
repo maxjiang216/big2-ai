@@ -264,6 +264,7 @@ function showHints() {
     const chance = document.createElement('span');
     chance.className = 'engine-chance';
     chance.textContent = value === null ? 'Unchecked' : (100 * value).toFixed(1) + '%';
+    if (value === null) chance.title = 'The engine has not fully checked the replies to this move.';
     row.append(rank, move, chance);
     item.append(row);
     return item;
@@ -273,9 +274,10 @@ function showHints() {
 async function refreshHints() {
   const enabled = ui('live-engine').checked && state.gamePhase === 'play' && state.turn;
   const key = enabled ? state.moveHistory.join(',') : null;
-  if (hintPosition?.plies === state.plies && hintPosition.key === key) return;
+  const infinite = ui('live-depth').value === 'infinite';
+  if (hintPosition?.plies === state.plies && hintPosition.key === key && hintPosition.infinite === infinite) return;
   hintJob?.cancel();
-  const position = { plies: state.plies, key };
+  const position = { plies: state.plies, key, infinite };
   hintPosition = position;
   hintInfo = null;
   showHints();
@@ -291,15 +293,18 @@ async function refreshHints() {
     const req = {
       hand: countsFromCards(state.player), discard: state.discard.slice(),
       oppCount: state.cpu.length, lastMove: state.lastMoveId, history: state.moveHistory.slice(),
-      mode: state.mode, myPts: state.playerScore, oppPts: state.cpuScore, whole: true,
+      mode: state.mode, myPts: state.playerScore, oppPts: state.cpuScore, whole: !infinite, infinite,
     };
-    hintJob = hintEngine.analyse(req);
-    const info = await hintJob;
-    if (hintPosition !== position) return;
-    hintInfo = info;
-    ui('live-status').textContent = (info.objective === 'series' ? 'Series' : 'Hand') +
-      ' win chance · ' + info.looks + ' looks';
-    showHints();
+    const publish = (info, done = false) => {
+      if (hintPosition !== position) return;
+      hintInfo = info;
+      ui('live-status').textContent = (info.objective === 'series' ? 'Series' : 'Hand') +
+        ' win chance · ' + info.looks + ' looks' + (done ? '' : ' · searching');
+      // Preserve the row under the pointer or keyboard focus during updates.
+      if (hoveredHint == null && focusedHint == null) showHints();
+    };
+    hintJob = hintEngine.analyse(req, publish);
+    publish(await hintJob, true);
   } catch (error) {
     if (hintPosition === position) ui('live-status').textContent = error.message;
   }
@@ -960,6 +965,10 @@ ui('next-series-hand').addEventListener('click', startGame);
 ui('sidebar-rules').addEventListener('click', showRulesOverlay);
 ui('close-analysis').addEventListener('click', closeAnalysis);
 ui('live-top').addEventListener('change', showHints);
+ui('live-depth').addEventListener('change', refreshHints);
+ui('live-moves').addEventListener('pointerleave', () => {
+  if (focusedHint == null) showHints();
+});
 ui('live-engine').addEventListener('change', () => {
   showHints();
   refreshHints();
