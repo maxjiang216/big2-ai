@@ -9,7 +9,7 @@ cd /home/max/projects/big2-ai-analysis/web
 python3 -m http.server 8000
 ```
 
-Open http://localhost:8000/analysis.html and load a saved hand from `/home/max/projects/big2-ai/big2-hand*.json`. The game at http://localhost:8000/ also opens the board in the same tab from **Analyse** after a hand.
+Open http://localhost:8000/analysis.html and load a saved hand from `/home/max/projects/big2-ai/big2-hand*.json`. The game at http://localhost:8000/ also opens the board inside the play page from **Analyse** after a hand. The play page opens directly to the board with game controls on the left, and the engine and compact move record on the right. The engine starts off. **Auto-analyse finished hands** runs the default whole-hand review immediately. Completed live hints are reused when they already cover the played move.
 
 ## Code map
 
