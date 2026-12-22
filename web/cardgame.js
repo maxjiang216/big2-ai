@@ -242,6 +242,21 @@ function previewHint() {
   previewHand(ui('player-hand'), state.player, id == null ? null : Big2.cardsForMove(id));
 }
 
+function selectHint(moveId) {
+  if (state.gamePhase !== 'play' || !state.turn || !ui('live-engine').checked) return;
+  const hand = countsFromCards(state.player);
+  if (!Big2.legalMoves(hand, state.lastMoveId).includes(moveId)) return;
+  const remaining = Big2.cardsForMove(moveId).slice();
+  for (const card of state.player) {
+    const rank = numToIdx(card.number);
+    card.selected = remaining[rank] > 0;
+    if (card.selected) remaining[rank]--;
+  }
+  state.invalidMove = false;
+  renderBoard();
+  if (moveId === Big2.kPASS) ui('pass-btn').focus();
+}
+
 function showHints() {
   hoveredHint = focusedHint = null;
   previewHint();
@@ -252,6 +267,8 @@ function showHints() {
     const row = document.createElement('button');
     row.type = 'button';
     row.className = 'engine-move';
+    row.addEventListener('click', () => selectHint(candidate.moveId));
+    row.title = candidate.moveId === Big2.kPASS ? 'Focus Pass' : 'Select these cards';
     row.onpointerenter = () => { hoveredHint = candidate.moveId; previewHint(); };
     row.onpointerleave = () => { hoveredHint = null; previewHint(); };
     row.onfocus = () => { focusedHint = candidate.moveId; previewHint(); };

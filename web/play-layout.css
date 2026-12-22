@@ -66,7 +66,7 @@ body > nav {max-width:none}
   border-radius:6px;
   font:inherit;
   text-align:left;
-  cursor:default;
+  cursor:pointer;
 }
 #live-moves li:first-child .engine-move {background:#064e3b;border-color:#15805d}
 #live-moves .engine-move:hover, #live-moves .engine-move:focus-visible {border-color:#93c5fd}
