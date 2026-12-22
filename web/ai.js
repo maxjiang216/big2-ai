@@ -103,6 +103,7 @@ const Big2 = (() => {
     promise.cancel = () => {
       if (!pending.has(reqId)) return;
       worker.postMessage({ type: 'cancel', reqId });
+      if (req.type !== 'analysis') return;
       pending.get(reqId).reject(new Error('cancelled'));
       pending.delete(reqId);
     };

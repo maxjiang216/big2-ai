@@ -29,6 +29,7 @@ export function advance(p, id, engine, played) {
   check(legal(p, engine).includes(id), 'Illegal move');
   const field = p.who + 'Hand';
   const need = engine.cardsForMove(id).slice();
+  if (played) check(Array.isArray(played), 'Invalid played cards');
   const rest = p[field].filter(c => {
     if (played) return !played.some(x => key(c) === key(x));
     const i = (c.number + 10) % 13;
@@ -72,6 +73,7 @@ export function loadHand(data, engine) {
       check(!p.winner && (row.mode ?? 'single') === mode &&
         ['who','playerPts','cpuPts','discard','history','lastMove'].every(k=>same(row[k],p[k])) &&
         ['playerHand','cpuHand'].every(k=>same(cards(row[k]),cards(p[k]))), 'Inconsistent position');
+      check(Array.isArray(row.played), 'Missing played cards');
       result.push({...p,moveId:row.moveId});
       p = advance(p,row.moveId,engine,row.played);
     } catch (e) { throw new Error('Invalid move ' + (index + 1) + " · " + e.message); }

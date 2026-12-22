@@ -42,7 +42,7 @@ function record() {
   main.forEach((p,i)=>add(p,(i+1)+'. '));
   branches.forEach((line,i)=>{
     $('record').append(document.createElement('br'));
-    line.forEach((p,j)=>add(p,'↳ '+(i+1)+' · '+(p.history.length+1)+'. '));
+    line.forEach(p=>add(p,'↳ '+(i+1)+' · '+(p.history.length+1)+'. '));
   });
 }
 
@@ -84,16 +84,24 @@ function draw() {
   $('toggle').textContent = running ? 'Stop' : 'Start';
   $('toggle').disabled = !!p.winner || reviewing;
   $('review').textContent = reviewing ? 'Cancel review · '+reviewing : 'Review whole hand';
-  $('turn').textContent = p.winner ? seat(p.winner)+' won' : seat(p.who)+' to play';
+  $('turn').textContent = p.winner ? seat(p.winner)+' won' : seat(p.who)+' to play · '+objective(p);
   $('status').textContent = (info ? info.looks+' looks · '+(info.reason === 'search' ? '' : info.reason+' · ') : '') +
     (p.winner ? 'Line complete' : reviewing ? 'Reviewing' : info?.capped ? 'Look cap reached' :
      p.done ? 'Complete' : running ? 'Searching…' : 'Paused');
-  const list = (info?.candidates ?? []).slice().sort((a,b)=>
+  const list = (info?.candidates ?? []).slice();
+  // A proof or the one-card solver may leave alternatives outside the tree.
+  if (info) for (const id of p.options) {
+    if (!list.some(c=>c.moveId===id)) list.push({
+      moveId:id, checked:false, visits:0, value:null, replies:[], line:[], omitted:true,
+    });
+  }
+  list.sort((a,b)=>
     (b.moveId===info.moveId)-(a.moveId===info.moveId) || b.checked-a.checked || b.value-a.value);
   const ids = list.slice(0,all?list.length:5).map(c=>c.moveId);
   if (list.some(c=>c.moveId===p.moveId) && !ids.includes(p.moveId)) ids.push(p.moveId);
   // Keep targets in place during pointer and keyboard interaction.
   if (!order.length || !(moves.matches(':hover') || moves.contains(document.activeElement))) order = ids;
+  else if (!order.includes(info.moveId)) order.push(info.moveId);
   while (moves.children.length > order.length) moves.lastChild.remove();
   order.forEach((id,i)=>{
     const rank = list.findIndex(c=>c.moveId===id), c = list[rank];
@@ -106,9 +114,9 @@ function draw() {
     const loss = result(p)?.loss;
     const chips = engine.cardsForMove(id).map((n,r)=>('<i>'+rankLabel((r+2)%13+1)+'</i>').repeat(n)).join('');
     b.innerHTML = '<span>#'+(rank+1)+' '+label(id)+'<small>'+chips+'</small></span>'+
-      '<span>'+pct(c.checked ? c.value : null)+'<small>'+c.visits+' looks</small></span>'+
+      '<span>'+pct(c.checked ? (c.value ?? (best ? info.value : null)) : null)+'<small>'+c.visits+' looks</small></span>'+
       '<span>'+(best?'★ Best ':'')+(id===p.moveId?'Played '+(loss==null?'':'−'+(loss*100).toFixed(2)+' pp'):'')+
-      '<small>'+(c.checked?'Checked':'Partial')+'</small></span>';
+      '<small>'+(c.omitted?'Unsearched':c.checked?'Checked':'Partial')+'</small></span>';
   });
   $('more').hidden = list.length <= 5;
   $('more').textContent = all ? 'Top five' : 'Show all ('+list.length+')';
@@ -117,6 +125,9 @@ function draw() {
     (c.replies.slice(0,5).map(r=>label(r.moveId)+(r.members.length>1?' or similar':'')+' '+pct(r.prob)).join(' · ') || 'No replies recorded')+
     '<br>Line · '+[selected,...(c.noReply?[0]:[]),...c.line.map(x=>x.moveId)].map(label).join(' → ') : '';
 }
+
+moves.onmouseleave = () => { if (current) draw(); };
+moves.onfocusout = () => setTimeout(()=>{ if (current) draw(); },0);
 
 function stop() {
   ++generation;
@@ -134,7 +145,7 @@ async function search(whole=false) {
       draw();
       if (p.winner) continue;
       const req = requestForPly(p,500);
-      if (!whole && !p.probs) {
+      if (!whole && running && !p.probs) {
         job = engine.beliefs([{...req,ownerToMove:true}]);
         const [probs] = await job;
         if (token !== generation) return;
@@ -180,7 +191,10 @@ function go(p) {
   $('prev').disabled = !p.prev;
   $('next').disabled = !p.next;
   draw();
-  p.entry.scrollIntoView({block:'nearest'});
+  const box = $('record');
+  if (p.entry.offsetTop < box.scrollTop ||
+      p.entry.offsetTop + p.entry.offsetHeight > box.scrollTop + box.clientHeight)
+    box.scrollTop = p.entry.offsetTop;
   if (!reviewing) search();
 }
 
@@ -219,7 +233,8 @@ document.addEventListener('keydown',e=>{
   if (dest) { e.preventDefault(); go(dest); }
 });
 
-const ready = engine.init().then(()=>{ $('error').textContent=''; });
+const ready = engine.init();
+ready.then(()=>{ $('error').textContent=''; }, e=>{ $('error').textContent='Engine unavailable · '+e.message; });
 async function openHand(source) {
   try {
     await ready;

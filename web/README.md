@@ -113,3 +113,31 @@ move table. ONNX Runtime Web's WASM binaries load from the jsDelivr CDN.
 
 The old `wasm/big2ai.{js,wasm}` + `tables/*.bin` (typed_search v5) are no longer
 used and can be deleted to slim the deploy.
+
+## Analysis board
+
+Run `python3 -m http.server 8000` from this directory and open
+[Hand analysis](http://localhost:8000/analysis.html). Drop a Replay JSON save or use
+the file picker. **Analyse** after a game opens the same board in a new tab with
+the hand copied through session storage. Searches run locally in that tab's
+own worker. The game and its after-hand simulation keep their own queue.
+
+Use ←/→ or Home/End to navigate, or choose a graph column or record entry.
+Flip changes the graph and meter together. Each evaluation uses the mover's
+information, so consecutive values can jump. The list always shows that mover’s
+chances. Select a row for replies and the expected line. **Try move** follows
+the selected legal play with the real cards. **Real game** returns to the fork.
+
+Live search reports about four times per second and stops at 12,000 looks
+(allowing the last batch to finish), or a proof. Returning restores the cached
+summary while a fresh tree catches up. **Review whole hand** uses 500 looks per
+position plus any remaining initial checks. Cancel returns to the previous
+live/paused setting. Deeper cached results take precedence.
+
+Loss in percentage points compares the recorded play to the best fully checked
+move in that same search. Forced moves and unavailable comparisons get no mark.
+Inaccuracy, mistake and blunder start at 5%, 10% and 20% of the available swing
+between winning and losing at the current card counts (minimum swing 1 percentage
+point to limit noise at extreme scores). At 49–49 the hand decides the series.
+Run `node test_analysis.mjs` for the stand-in page and real-worker tests.
+An optional quoted glob argument selects saved files to validate.
