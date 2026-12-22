@@ -42,10 +42,3 @@ body.embedded-analysis {padding:0;min-height:0}
 @media(min-width:661px) {
   .embedded-analysis main {grid-template-columns:minmax(0,1fr) minmax(235px,290px)}
 }
-
-body:not(.embedded-analysis) main {grid-template-columns:155px minmax(0,1.15fr) minmax(0,1fr)}
-body:not(.embedded-analysis) .discard-pile {padding:12px;background:#1f2937;border:1px solid #374151;border-radius:12px}
-.embedded-analysis .discard-pile {display:none}
-@media(max-width:850px) {
-  body:not(.embedded-analysis) main {grid-template-columns:minmax(0,1fr)}
-}

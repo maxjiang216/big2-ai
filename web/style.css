@@ -652,27 +652,49 @@ nav span { color: #9ca3af; }
 .replay-heat td.na { background: #111827; }
 .replay-guess-line { margin-top: 4px; font-size: 0.9em; }
 
-/* Discard pile shared by play and analysis */
-.discard-pile {min-width:0;color:#e5e7eb;font-size:.82rem}
-.discard-heading {display:flex;justify-content:space-between;align-items:baseline;gap:6px;margin-bottom:8px}
-#discard-size {color:#cbd5e1;font-size:.74rem;white-space:nowrap}
-.discard-ranks {display:grid;grid-template-columns:repeat(auto-fit,minmax(30px,1fr));gap:6px}
-.discard-rank {display:grid;justify-items:center;gap:2px}
+/* Discard pile and the current play share the felt */
+#trick-area {
+  display:grid;
+  grid-template-columns:clamp(112px, 24%, 150px) minmax(0, 1fr);
+  align-items:center;
+  gap:clamp(8px, 2vw, 16px);
+  padding:12px;
+}
+.trick-play {display:grid;min-width:0;gap:8px}
+.trick-play #current-trick {justify-content:safe center;overflow-x:auto;min-width:0}
+.discard-pile {
+  min-width:0;
+  padding:6px;
+  border:1px solid #ffffff30;
+  border-radius:8px;
+  background:#06371b55;
+  color:#f3f4f6;
+  font-size:.72rem;
+}
+.discard-heading {display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 6px;margin-bottom:6px}
+#discard-size {color:#dcfce7;white-space:nowrap}
+.discard-ranks {display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px}
+.discard-rank {display:grid;justify-items:center;gap:1px;min-width:0}
 .discard-card {
   display:grid;
-  place-items:center;
-  width:24px;
-  height:30px;
+  justify-items:center;
+  align-content:center;
+  width:100%;
+  max-width:22px;
+  height:27px;
   background:#f8fafc;
   color:#111827;
   border:1px solid #cbd5e1;
   border-radius:4px;
-  font-weight:700;
   box-shadow:0 2px 3px #0005;
+  font-size:.66rem;
+  font-weight:700;
+  line-height:1;
 }
+.discard-spade {font-size:.72rem}
 .discard-count {font-weight:600;font-variant-numeric:tabular-nums}
-.discard-rank.empty .discard-card {background:#334155;color:#cbd5e1;border-color:#475569;box-shadow:none}
-.discard-rank.empty .discard-count {color:#94a3b8}
+.discard-rank.empty .discard-card {opacity:.58;box-shadow:none}
+.discard-rank.empty .discard-count {color:#bbf7d0}
 
 /* Engine controls shared by play and review */
 .engine-switch {display:inline-flex;align-items:center;gap:8px;font-weight:600;cursor:pointer}

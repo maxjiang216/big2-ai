@@ -22,10 +22,6 @@
       <button id="sidebar-rules" class="btn btn-gray">Rules</button>
     </div>
     <label><input id="autoanalyse" type="checkbox"> Auto-analyse finished hands</label>
-    <section id="discard-pile" class="discard-pile" aria-label="Discard pile">
-      <div class="discard-heading"><strong>Discard pile</strong><span id="discard-size">0 cards</span></div>
-      <div id="discard-ranks" class="discard-ranks"></div>
-    </section>
     <button id="close-analysis" class="btn btn-gray" hidden>Back to game</button>
   <!-- Loading status lives in the sidebar. -->
   <div id="ai-loading">
@@ -63,8 +59,14 @@
     </div>
 
     <div id="trick-area">
-      <div id="trick-label">Waiting for play…</div>
-      <div id="current-trick"></div>
+      <section id="discard-pile" class="discard-pile" aria-label="Discard pile">
+        <div class="discard-heading"><strong>Discard pile</strong><span id="discard-size">0 cards</span></div>
+        <div id="discard-ranks" class="discard-ranks"></div>
+      </section>
+      <div class="trick-play">
+        <div id="trick-label">Waiting for play…</div>
+        <div id="current-trick"></div>
+      </div>
     </div>
 
     <div id="turn-indicator"></div>

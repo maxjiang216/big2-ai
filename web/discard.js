@@ -1,20 +1,26 @@
 import { countsFromCards, idxToNum } from './rules.js';
 import { rankLabel } from './cards.js';
 
-export function renderDiscard(discard, tableCards, page = document) {
+export function renderDiscard(discard, tableCards) {
   const onTable = countsFromCards(tableCards);
   const pile = discard.map((count, rank) => count - onTable[rank]);
   const total = pile.reduce((sum, count) => sum + count, 0);
-  page.getElementById('discard-size').textContent = total + (total === 1 ? ' card' : ' cards');
-  const ranks = page.getElementById('discard-ranks');
+  document.getElementById('discard-size').textContent = total + (total === 1 ? ' card' : ' cards');
+  const ranks = document.getElementById('discard-ranks');
   if (!ranks.children.length) {
     for (let rank = 0; rank < pile.length; rank++) {
-      const tile = page.createElement('div');
+      const tile = document.createElement('div');
       tile.className = 'discard-rank';
-      const card = page.createElement('span');
+      const card = document.createElement('span');
       card.className = 'discard-card';
-      card.textContent = rankLabel(idxToNum(rank));
-      const count = page.createElement('span');
+      const label = document.createElement('span');
+      label.textContent = rankLabel(idxToNum(rank));
+      const spade = document.createElement('span');
+      spade.className = 'discard-spade';
+      spade.textContent = '♠';
+      spade.setAttribute('aria-hidden', 'true');
+      card.append(label, spade);
+      const count = document.createElement('span');
       count.className = 'discard-count';
       tile.append(card, count);
       ranks.append(tile);
