@@ -304,8 +304,16 @@ async function refreshHints() {
   hintPosition = position;
   hintInfo = null;
   showHints();
-  ui('live-status').textContent = enabled ? 'Searching your turn…' : 'Available on your turn';
-  if (!enabled) return;
+  if (!enabled) {
+    ui('live-status').textContent = 'Available on your turn';
+    return;
+  }
+  const hand = countsFromCards(state.player);
+  if (Big2.legalMoveCount(hand, state.lastMoveId) === 0) {
+    ui('live-status').textContent = 'Forced pass';
+    return;
+  }
+  ui('live-status').textContent = 'Searching your turn…';
   try {
     if (!hintEngine) {
       hintEngine = createEngine();
@@ -314,7 +322,7 @@ async function refreshHints() {
     await hintReady;
     if (hintPosition !== position) return;
     const req = {
-      hand: countsFromCards(state.player), discard: state.discard.slice(),
+      hand, discard: state.discard.slice(),
       oppCount: state.cpu.length, lastMove: state.lastMoveId, history: state.moveHistory.slice(),
       mode: state.mode, myPts: state.playerScore, oppPts: state.cpuScore, whole: !infinite, infinite,
     };
@@ -451,12 +459,12 @@ function cancelPonders() {
   ponders.clear();
 }
 
-// Start the CPU's searches for each of the player's few options (forced pass first).
+// Start the CPU's searches while the player has a few options to consider.
 function startPonders() {
   cancelPonders();
   if (!state.turn || state.gamePhase !== 'play' || !Big2.isReady()) return;
   const options = Big2.legalMoves(countsFromCards(state.player), state.lastMoveId);
-  if (options.length > PONDER_MAX) return;
+  if (options.length > PONDER_MAX || (options.length === 1 && options[0] === Big2.kPASS)) return;
   options.sort((a, b) => (a === Big2.kPASS ? -1 : b === Big2.kPASS ? 1 : 0));
   for (const m of options) {
     if (m !== Big2.kPASS && Big2.move(m).total === state.player.length) continue;  // ends the hand
