@@ -30,16 +30,20 @@ export function advance(p, id, engine, played) {
   const field = p.who + 'Hand';
   const need = engine.cardsForMove(id).slice();
   if (played) check(Array.isArray(played), 'Invalid played cards');
+  const taken = [];
   const rest = p[field].filter(c => {
     if (played) return !played.some(x => key(c) === key(x));
     const i = (c.number + 10) % 13;
-    return need[i]-- <= 0;
+    if (need[i]-- <= 0) return true;
+    taken.push(c);
+    return false;
   });
   if (played) check(same(countsOf(played), need) && rest.length + played.length === p[field].length,
                     'Played cards do not match the hand');
   return {
     playerHand:p.playerHand, cpuHand:p.cpuHand, [field]:rest,
     mode:p.mode, playerPts:p.playerPts, cpuPts:p.cpuPts,
+    trick:played ?? taken,
     who:p.who === 'cpu' ? 'player' : 'cpu', lastMove:id,
     discard:p.discard.map((n,i) => n + engine.cardsForMove(id)[i]),
     history:[...p.history,id], winner:rest.length ? null : p.who,

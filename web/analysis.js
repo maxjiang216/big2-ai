@@ -1,7 +1,7 @@
 import engine from './ai.js';
 import { moveLabel, requestForPly, cardCounts } from './replay.js';
 import { mostLikelyHand } from './belief.js';
-import { rankLabel, suitSymbol, isRed } from './cards.js';
+import { rankLabel, makeCardEl } from './cards.js';
 import { loadHand, legal, advance, perspective, grade } from './positions.js';
 
 const $ = id => document.getElementById(id);
@@ -62,14 +62,21 @@ function updateRecord(p) {
 
 function drawHands(p) {
   const counts = cardCounts(p);
-  const up = p.info ? engine.cardsForMove(p.info.moveId).slice() : [];
-  $('hands').innerHTML = ['cpu','player'].map(who=>{
-    const cards = p[who+'Hand'];
-    return '<strong>'+seat(who)+' · '+cards.length+'</strong><div class="fan">'+cards.map(c=>{
-      const raised = who === p.who && up[(c.number+10)%13]-- > 0;
-      return '<b class="'+(raised?'up ':'')+(isRed(c.suit)?'red':'')+'">'+rankLabel(c.number)+'<br>'+suitSymbol(c.suit)+'</b>';
-    }).join('')+'</div>';
-  }).join('<p>Table · '+(p.lastMove ? label(p.lastMove) : 'Open lead')+'</p>');
+  const up = p.info && running ? engine.cardsForMove(p.info.moveId).slice() : [];
+  for (const who of ['cpu', 'player']) {
+    const fan = document.createElement('div');
+    fan.className = 'hand-fan';
+    for (const card of p[who + 'Hand']) {
+      const selected = who === p.who && up[(card.number + 10) % 13]-- > 0;
+      fan.append(makeCardEl({ ...card, selected }));
+    }
+    $(`${who}-hand`).replaceChildren(fan);
+  }
+  $('cpu-info').textContent = 'CPU · ' + p.cpuHand.length + ' cards';
+  $('trick-label').textContent = p.lastMove ? label(p.lastMove) : 'Open lead';
+  $('current-trick').replaceChildren(...(p.trick ?? []).map(card => makeCardEl(card, true)));
+  $('turn-indicator').textContent = p.winner ? seat(p.winner) + ' won' : seat(p.who) + ' to play';
+  $('turn-indicator').className = p.who === 'cpu' ? 'cpu-turn' : 'your-turn';
   const guess = p.probs && mostLikelyHand(p.probs,requestForPly(p).oppCount,counts.map(c=>c.unseen));
   $('guess').textContent = guess ? 'Mover’s guess · '+guess.counts.flatMap((n,i)=>Array(n).fill(counts[i].rank)).join(' ') : '';
 }
@@ -81,12 +88,12 @@ function draw() {
   $('evaluation').textContent = seat(side)+' · '+objective(p)+' win '+pct(chance(p));
   document.querySelector('meter').value = chance(p) ?? .5;
   document.querySelector('meter').hidden = !info;
-  $('toggle').textContent = running ? 'Stop' : 'Start';
+  $('toggle').checked = running;
   $('toggle').disabled = !!p.winner || reviewing;
   $('review').textContent = reviewing ? 'Cancel review · '+reviewing : 'Review whole hand';
   $('turn').textContent = p.winner ? seat(p.winner)+' won' : seat(p.who)+' to play · '+objective(p);
   $('status').textContent = (info ? info.looks+' looks · '+(info.reason === 'search' ? '' : info.reason+' · ') : '') +
-    (p.winner ? 'Line complete' : reviewing ? 'Reviewing' : info?.capped ? 'Look cap reached' :
+    (p.winner ? 'Line complete' : reviewing ? 'Reviewing' : (p.capped ?? info?.capped) ? 'Look cap reached' :
      p.done ? 'Complete' : running ? 'Searching…' : 'Paused');
   const list = (info?.candidates ?? []).slice();
   // A proof or the one-card solver may leave alternatives outside the tree.
@@ -124,6 +131,22 @@ function draw() {
   $('detail').innerHTML = c ? '<strong>'+label(selected)+' · likely replies</strong><br>'+
     (c.replies.slice(0,5).map(r=>label(r.moveId)+(r.members.length>1?' or similar':'')+' '+pct(r.prob)).join(' · ') || 'No replies recorded')+
     '<br>Line · '+[selected,...(c.noReply?[0]:[]),...c.line.map(x=>x.moveId)].map(label).join(' → ') : '';
+  $('outcomes').hidden = p.mode !== 'series';
+  const outcomes = c ? c.outcomes : info?.outcomes;
+  const interval = (a,b,format) => format(a) === format(b) ? format(a) : format(a) + ' to ' + format(b);
+  const handValue = info?.net === 'single' ? (c ? (c.checked ? c.handValue : null) : info.handValue) : null;
+  const points = n => (n > 0 ? '+' : '') + n.toFixed(2);
+  $('outcome-values').innerHTML = outcomes ?
+    '<p>' + (c ? label(c.moveId) : label(info.moveId)) + ' · mover’s perspective</p>' +
+    '<div>Hand win ' + (handValue == null ? interval(outcomes.win, outcomes.win + outcomes.unknown, pct) : pct(handValue)) + '</div>' +
+    '<div>Hand loss ' + (handValue == null ? interval(outcomes.loss, outcomes.loss + outcomes.unknown, pct) : pct(1 - handValue)) + '</div>' +
+    '<div>Expected net points ' + interval(outcomes.minEV, outcomes.maxEV, points) + '</div>' +
+    outcomes.scores.map(([score, probability]) =>
+      '<div>' + (score > 0 ? '+' : '') + score + ' points · ' + pct(probability) + '</div>').join('') +
+    '<div>Unresolved · ' + pct(outcomes.unknown) + '</div>' +
+    '<p>Based on explored continuations and modeled replies. Unresolved branches widen the ranges.</p>' :
+    'No outcome estimate for this move yet.';
+
 }
 
 moves.onmouseleave = () => { if (current) draw(); };
@@ -159,11 +182,18 @@ async function search(whole=false) {
         if (current===p) draw();
         else updateRecord(p);
       };
-      job = engine.analyse({...req,played:p.moveId,whole},publish);
+      const settings = {};
+      if (!whole) {
+        if ($('infinite').checked) settings.infinite = true;
+        const limit = Number($('look-limit').value);
+        if (limit && limit !== 12000) settings.lookLimit = limit;
+      }
+      job = engine.analyse({...req,played:p.moveId,whole,...settings},publish);
       const info = await job;
       if (token !== generation) return;
-      if (!whole) p.done = true;
+      if (!whole) { p.done = true; p.capped = info.capped; }
       publish(info);
+      if (!whole && current === p) draw();
     }
     if (whole) search();
   } catch (e) {
@@ -184,7 +214,7 @@ function go(p) {
   order = [];
   all = false;
   moves.replaceChildren();
-  $('score').textContent = p.mode==='series' ? 'Series · You '+p.playerPts+' – '+p.cpuPts+' CPU' : 'Single game';
+  $('score-bar').textContent = p.mode==='series' ? 'Series · You '+p.playerPts+' – '+p.cpuPts+' CPU' : 'Single game';
   $('choice').replaceChildren(...p.options.map(id=>new Option(label(id),id)));
   $('try').disabled = !!p.winner;
   $('real').disabled = !p.base;
@@ -226,6 +256,13 @@ $('flip').onclick = ()=>{
 };
 $('more').onclick = ()=>{ all=!all; order=[]; draw(); };
 $('toggle').onclick = ()=>{ running=!running; search(); };
+function changeLimit() {
+  $('look-limit').disabled = $('infinite').checked;
+  for (const p of [...main, ...branches.flat()]) { p.done = false; p.capped = false; }
+  if (current && !reviewing) search();
+}
+$('look-limit').onchange = changeLimit;
+$('infinite').onchange = changeLimit;
 $('review').onclick = ()=>search(!reviewing);
 document.addEventListener('keydown',e=>{
   if (!current || ['SELECT','INPUT'].includes(e.target.tagName) || e.altKey || e.ctrlKey || e.metaKey) return;

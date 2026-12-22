@@ -26,6 +26,7 @@
  */
 import * as ort from 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.min.mjs';
 import { MoveTable, kPASS, kUs } from './engine.js';
+import { scoreOutcomes } from './outcomes.js';
 import { Search } from './mcts.js';
 
 ort.env.wasm.wasmPaths = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/';
@@ -113,12 +114,14 @@ async function chooseMove(msg) {
     myPts, oppPts,   // series points of the player to move and of the other
   };
   const analysing = msg.type === 'analysis';
-  const cap = 12000;
+  const maxTreeLooks = 24000;
+  const cap = msg.infinite ? maxTreeLooks :
+    Math.min(maxTreeLooks, Math.max(500, Math.trunc(msg.lookLimit) || 12000));
   const sims = analysing ? (msg.whole ? 500 : cap) : msg.sims || DEFAULT_SIMS;
   const depth2 = msg.depth2 ?? true;
   const timeMs = msg.timeMs ?? DEFAULT_TIME_MS;
   const t0 = performance.now();
-  const search = new Search(tbl, root, msg.history || [], {
+  const config = {
     // The series net's values are chances to win the series, as are the table's; the
     // single-game net's are chances to win this hand. Neither needs converting.
     sims, training: false, seriesTable: series ? seriesTable : null, convertNet: false, depth2,
@@ -129,13 +132,25 @@ async function chooseMove(msg) {
     // Search turns both off for a series net, whose self-play does without them.
     frontier: true, frSd: 0.03, stopK: analysing ? 0 : 1.5,
     checkMove: analysing ? msg.played : undefined,
-  });
+  };
+  let search = new Search(tbl, root, msg.history || [], config);
   if (analysing) {
-    const snapshot = () => ({
-      ...search.explain(), net, objective: series ? 'series' : 'hand',
-      range: search.winValue(root) - search.lossValue(root),
-      capped: search.looks >= cap,
-    });
+    let recycledLooks = 0;
+    const snapshot = () => {
+      const out = search.explain();
+      if (msg.mode === 'series') {
+        out.outcomes = scoreOutcomes(search, out.moveId);
+        for (const candidate of out.candidates) {
+          if (candidate.checked) candidate.outcomes = candidate.moveId === out.moveId ?
+            out.outcomes : scoreOutcomes(search, candidate.moveId);
+        }
+      }
+      return {
+        ...out, looks: out.looks + recycledLooks, net, objective: series ? 'series' : 'hand',
+        range: search.winValue(root) - search.lossValue(root),
+        capped: !msg.infinite && search.looks >= cap,
+      };
+    };
     let yielded = performance.now(), reported = yielded;
     async function checkpoint() {
       if (performance.now() - yielded >= 24) {
@@ -144,7 +159,17 @@ async function chooseMove(msg) {
       }
       if (cancelled.has(msg.reqId)) throw new Error('cancelled');
     }
-    while (!search.root.terminal && search.looks < cap && search.wantsMore(search.looks)) {
+    while (!search.root.terminal) {
+      if (search.looks >= cap || ((!msg.infinite || msg.whole) && !search.wantsMore(search.looks))) {
+        if (!msg.infinite || msg.whole) break;
+        // Recycle the tree with a different exploration schedule to bound memory.
+        recycledLooks += search.looks;
+        search = new Search(tbl, root, msg.history || [], {
+          ...config,
+          sims: Math.round(cap * (.5 + .5 * Math.random())),
+          ...(series ? {} : { frSd: .02 + .03 * Math.random() }),
+        });
+      }
       await checkpoint();
       const asked = search.selectLooks();
       if (asked.length) {

@@ -230,7 +230,7 @@ function recordPly(who, moveId, played, info) {
 
 function openAnalysis() {
   sessionStorage.setItem("analysis", JSON.stringify({ plies: state.plies.map(({info, analyses, belief, ...p}) => p) }));
-  window.open("./analysis.html#last", "_blank");
+  window.location.assign("./analysis.html#last");
 }
 
 function openReplay() {

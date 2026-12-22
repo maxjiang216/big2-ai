@@ -118,8 +118,8 @@ used and can be deleted to slim the deploy.
 
 Run `python3 -m http.server 8000` from this directory and open
 [Hand analysis](http://localhost:8000/analysis.html). Drop a Replay JSON save or use
-the file picker. **Analyse** after a game opens the same board in a new tab with
-the hand copied through session storage. Searches run locally in that tab's
+the file picker. **Analyse** after a game opens the same board in the same tab with
+the hand copied through session storage. Searches run locally in the analysis page’s
 own worker. The game and its after-hand simulation keep their own queue.
 
 Use ←/→ or Home/End to navigate, or choose a graph column or record entry.
@@ -128,7 +128,7 @@ information, so consecutive values can jump. The list always shows that mover’
 chances. Select a row for replies and the expected line. **Try move** follows
 the selected legal play with the real cards. **Real game** returns to the fork.
 
-Live search reports about four times per second and stops at 12,000 looks
+Live search reports about four times per second and stops at 12,000 looks by default
 (allowing the last batch to finish), or a proof. Returning restores the cached
 summary while a fresh tree catches up. **Review whole hand** uses 500 looks per
 position plus any remaining initial checks. Cancel returns to the previous
@@ -141,3 +141,14 @@ between winning and losing at the current card counts (minimum swing 1 percentag
 point to limit noise at extreme scores). At 49–49 the hand decides the series.
 Run `node test_analysis.mjs` for the stand-in page and real-worker tests.
 An optional quoted glob argument selects saved files to validate.
+
+The **Engine** switch pauses and resumes live search. **Engine settings** changes
+the look limit (500–24,000) or enables **Infinite**. Infinite keeps searching until
+paused, navigated away from or proven. It periodically replaces the tree with a
+different exploration schedule to bound memory use.
+
+Series positions rank moves by series win chance (49–49 uses the single-game net).
+Expand **Hand outcomes and points** for the best or selected move's hand win/loss
+range, resolved score probabilities and expected net points range. These use
+the explored tree and its reply probabilities. Unresolved branches are shown
+separately because the series net does not predict a score distribution.

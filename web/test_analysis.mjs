@@ -104,4 +104,14 @@ for(const [mode,points,net] of [['single',0,'single'],['series',10,'series'],['s
   assert.equal(info.objective,net==='series'?'series':'hand');
   assert.ok(grade(info,dropped.moveId,false));
 }
+const capped = await analyse({ ...req, lookLimit: 500 });
+assert.ok(capped.capped && capped.looks >= 500);
+
+get('infinite').checked = true;
+get('infinite').onchange();
+assert.equal(get('look-limit').disabled, true);
+get('toggle').onclick();
+await until(() => requests.some(r => r.type === 'analysis' && r.infinite));
+get('toggle').onclick();
+assert.match(get('status').textContent, /Paused/);
 console.log('Analysis passed');
