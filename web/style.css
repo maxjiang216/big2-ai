@@ -38,6 +38,7 @@ nav a:hover { text-decoration: underline; }
 
 /* ─── Game Board ──────────────────────────────────────────────────────────── */
 #game-board {
+  container: game-board / inline-size;
   flex: 1;
   min-width: 0;
   display: flex;
@@ -625,12 +626,13 @@ nav span { color: #9ca3af; }
 /* Discard pile and the current play share the felt */
 #trick-area {
   display:grid;
-  grid-template-columns:clamp(112px, 24%, 150px) minmax(0, 1fr);
+  --discard-width:clamp(112px, 22%, 150px);
+  grid-template-columns:var(--discard-width) minmax(0, 1fr) var(--discard-width);
   align-items:center;
   gap:clamp(8px, 2vw, 16px);
   padding:12px;
 }
-.trick-play {display:grid;min-width:0;gap:8px}
+.trick-play {display:grid;grid-column:2;min-width:0;gap:8px}
 .trick-play #current-trick {justify-content:safe center;overflow-x:auto;min-width:0}
 .discard-pile {
   min-width:0;
@@ -645,7 +647,13 @@ nav span { color: #9ca3af; }
 #discard-size {color:#dcfce7;white-space:nowrap}
 .discard-ranks {display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px}
 .discard-rank {display:grid;justify-items:center;gap:1px;min-width:0}
-#trick-area:has(#discard-pile[hidden]) {grid-template-columns:1fr}
+#trick-area:has(#discard-pile[hidden]) {grid-template-columns:minmax(0, 1fr)}
+#discard-pile[hidden] + .trick-play {grid-column:1}
+@container game-board (max-width:440px) {
+  #trick-area {grid-template-columns:minmax(0, 1fr)}
+  .trick-play {grid-column:1;grid-row:1}
+  .discard-pile {grid-row:2;width:min(100%, 150px)}
+}
 .discard-rank:nth-child(11) {grid-column:2}
 .discard-rank {container-type:inline-size;grid-template-rows:auto auto}
 .discard-rank .card {
