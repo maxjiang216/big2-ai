@@ -7,7 +7,14 @@ move against every likely reply, then looks where they can most change the move,
 looks or 2.5 s per move). Inference runs entirely in your browser via **ONNX
 Runtime Web** inside a **Web Worker**; no backend.
 
-The CPU plays each hand to win that hand (single-game net, trained at 49-49).
+The menu offers a **single game** or a **series to 50 points**, each with its own net:
+
+- Single game: `model.onnx` (gen 33 of the single-game climb) plays only to win the hand.
+- Series: `model_series.onnx` (gen 16 of the series run `series1`) sees the score and plays
+  to win the series, so cards left at the end matter. At 49-49 a hand is a single game, and
+  the single-game net plays it. Its search runs without the early stop, the frontier and the
+  one-card endgame solver, as in its training, so it usually takes the full time per move.
+
 After a hand, **Replay** shows the CPU's reasoning for every move and the net's
 guess at both hands.
 
@@ -26,17 +33,21 @@ web/
   replay.js         # post-game replay: both hands open, what the CPU's search was thinking
   simulate.js       # after each hand, the CPU plays the same deal from both seats (card luck vs play)
   worker.js         # Web Worker: ONNX Runtime Web (WASM) + MCTS, runs the net per leaf
-  model.onnx        # az_seq champion exported to ONNX (nn/export_az_seq_onnx.py)
+  model.onnx        # single-game net exported to ONNX (nn/export_az_seq_onnx.py)
+  model_series.onnx # series net
+  series_v.json     # 50x50 chances v[a][b] that the player to lead wins the series, for the series net
   az_moves.json     # per-move static table (bin/az_moves_gen) — C++ single source of truth
-  series_v_gen5.json # 50x50 series win-prob table v[a][b] (from data/series_v_gen5.csv)
+  series_v_gen5.json # old table, only used by the test and A/B scripts
   test_play.mjs     # Node strength harness (onnxruntime-node): MCTS vs greedy/random
   test_rules.mjs    # Node test: rules.js agrees with the move table for every move pair
   test_value_scale.mjs # Node test: no position is worth more than winning it now
   test_replay.mjs   # Node test: search summaries + move labels shown in the replay
+  test_modes.mjs    # Node test: both modes played end to end by clicking, with the real nets
+  test_series_net.mjs # Node test: the series net agrees with series_v.json on average
   test_opp1.mjs     # Node test: opp1.js solver vs brute-force optimum (node web/test_opp1.mjs)
 ```
 
-When the opponent holds exactly 1 card, the MCTS pins an **exact** endgame line
+With the single-game net, when the opponent holds exactly 1 card, the MCTS pins an **exact** endgame line
 from `opp1.js` instead of searching: it brute-forces which single straights to
 play, buries low loose singles in bomb auxiliaries, and plays a k-dominating
 line wherever one exists (belief-free, optimal in every series state), falling
@@ -44,10 +55,10 @@ back to max expected series value otherwise. Handles both leading and responding
 (when opp's last move just left them at 1 card). Validated against a brute-force
 game-tree optimum (`web/test_opp1.mjs`, `test/test_opp1_solver.cpp`).
 
-The web game is a series (first to 50 pts), so the net runs **series-aware**: the
-CPU's / human's running points feed the net's `sides[3]/[4]` (`mpts`/`opts`, ÷50)
-and the MCTS win/loss backup values become `series_value_after_win(...)` from
-`series_v_gen5.json` instead of a flat 1/0 (port of `az_search` `cfg_.series`).
+In a series, the CPU's and human's points feed the net's `sides[3]/[4]` (`mpts`/`opts`, ÷50)
+and a finished hand is worth `seriesValueAfterWin(...)` from `series_v.json` instead of 1 or 0
+(port of `az_search` `cfg_.series`; checked by `test_d2_parity.mjs` with a series table).
+`worker.js` `netFor` picks the net.
 
 `model.onnx`, `engine.js`, `mcts.js` and `az_moves.json` are all derived from
 the C++ engine, so the browser player cannot drift from `az_search`.
@@ -69,10 +80,11 @@ From the repo root:
 
 ```bash
 uv run python -m nn.export_az_seq_onnx --model models/climb2_seq_champ.pt --out web/model.onnx
-# then bump the ?v= tag on MODEL_URL in worker.js (model.onnx is cached as immutable)
+# series net and its table, always together (table N comes from generation N's run_series.sh):
+uv run python -m nn.export_az_seq_onnx --model models/series1_genN.pt --out web/model_series.onnx
+# then bump the ?v= tags in worker.js (the nets are cached as immutable)
 make az_moves_gen && ./bin/az_moves_gen > web/az_moves.json
-# series win-prob table (50x50 v[a][b]) -> compact JSON:
-python3 -c "import csv,json; v=[[0.0]*50 for _ in range(50)]; [v.__getitem__(int(r[0])).__setitem__(int(r[1]),round(float(r[2]),6)) for r in csv.reader(open('data/series_v_gen5.csv')) if r and r[0][:1].isdigit()]; json.dump(v,open('web/series_v_gen5.json','w'),separators=(',',':'))"
+python3 -c "import csv,json; v=[[0.0]*50 for _ in range(50)]; [v[int(r[0])].__setitem__(int(r[1]),round(float(r[2]),6)) for r in csv.reader(open('data/series1_tableN.csv')) if r and r[0][:1].isdigit()]; json.dump(v,open('web/series_v.json','w'),separators=(',',':'))"
 ```
 
 ## Run locally

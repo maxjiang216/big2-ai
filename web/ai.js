@@ -88,7 +88,7 @@ const Big2 = (() => {
   // Ask the worker to search a position. Resolves to Search.explain()'s summary:
   // `.moveId` is the chosen move (kPASS => pass), the rest is its reasoning.
   //   req = { hand:[13], discard:[13], oppCount, lastMove, history:[ids],
-  //           myPts, oppPts, sims? }   (myPts/oppPts = mover's/other's points)
+  //           mode: 'single' | 'series', myPts, oppPts, sims? }   (myPts/oppPts = mover's/other's points)
   // Returns a promise with an extra .cancel(), which makes it reject.
   function selectMove(req, onProgress) {
     const reqId = ++seq;
@@ -104,7 +104,7 @@ const Big2 = (() => {
 
   // The net's guess at the other player's hand for each position. Resolves to one entry
   // per item: 48 numbers, P(other holds >= k of each rank), or null for older models.
-  //   items = [{ hand:[13], discard:[13], oppCount, ownerToMove, history:[ids] }]
+  //   items = [{ mode, myPts, oppPts, hand:[13], discard:[13], oppCount, ownerToMove, history:[ids] }]
   function beliefs(items) {
     const reqId = ++seq;
     const promise = new Promise((resolve, reject) => {

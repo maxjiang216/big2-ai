@@ -28,7 +28,7 @@ export async function simulateHand(first, { search, cardsFor, cancelled = () => 
     const ply = {
       who, playerHand: hands.player.slice(), cpuHand: hands.cpu.slice(), trick,
       discard: discard.slice(), lastMove, history: history.slice(),
-      playerPts: first.playerPts, cpuPts: first.cpuPts,
+      mode: first.mode, playerPts: first.playerPts, cpuPts: first.cpuPts,
     };
     const info = await search(requestForPly(ply));
     if (cancelled()) return null;

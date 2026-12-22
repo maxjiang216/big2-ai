@@ -96,6 +96,9 @@ export class Search {
     // terminals are P(win the series). With this set, net outputs are converted
     // to the series scale so the two can be compared. Off = the old mixed scale.
     this.convertNet = cfg.convertNet ?? false;
+    // A net trained on series: it sees the real score and its values are already chances
+    // to win the series.
+    this.seriesNet = !!this.seriesTable && !this.convertNet;
     // Depth 2 (C++ depth2 + blocks + broad) and its settings.
     this.depth2 = cfg.depth2 ?? false;
     this.skipReplies = cfg.skipReplies ?? 0.01;
@@ -120,6 +123,13 @@ export class Search {
     // a proven line may contain. 0: only unbeatable moves.
     this.proofBeatable = cfg.proofBeatable ?? 1;
     this.proofHand = cfg.proofHand ?? 8;   // ... with at most this many cards of ours; above it 0
+    if (this.seriesNet) {
+      // As in C++: how much a hand is won by matters, so stop only at a win where they can
+      // do nothing but pass. The early stop and the frontier are tuned for values from 0 to 1.
+      this.proofBeatable = 0;
+      this.stopK = 0;
+      this.frontier = false;
+    }
     this.looks = 0;            // net positions asked for (or steps without any)
     this.phase1Looks = -1;     // looks when phase 2 began
     this.contenderLooks = [];  // per root edge: phase-2 looks
@@ -189,7 +199,8 @@ export class Search {
     // (brute-force over straight packings) and the response position (point 7),
     // and is belief-free wherever a k-dominating line exists. See web/opp1.js
     // (port of src/core/opp1_solver). Replaces the straight-blind opp1SeriesMove.
-    if (n.st.oppSize === 1) {
+    // Not with a series net: search and net decide, as in its training.
+    if (n.st.oppSize === 1 && !this.seriesNet) {
       const belief = opp1Belief(tbl, n.st.ourHand, n.st.discard);
       const sol = (n.st.lastMove === kPASS)
         ? solveLead(tbl, n.st.ourHand, belief, this.seriesTable, n.st.myPts, n.st.oppPts)
@@ -249,7 +260,7 @@ export class Search {
 
     // Collapse response-equivalent classes; one edge per class with summed prob.
     // Play-time (training=false): representative = max-probability member.
-    const classes = groupOppMoves(tbl, n.st.ourHand, poss, probs, n.st.oppSize);
+    const classes = groupOppMoves(tbl, n.st.ourHand, poss, probs, n.st.oppSize, this.seriesNet);
     for (const c of classes) {
       if (c.moves.length === 0) continue;
       let psum = 0; for (const p of c.probs) psum += p;
@@ -1000,6 +1011,7 @@ export class Search {
   handChance(n, v) {
     if (v === null || v === undefined) return null;
     if (!this.seriesTable) return v;
+    if (this.seriesNet) return null;   // the value also holds the margin: no way back to one hand
     const w = this.winValue(n.st), l = this.lossValue(n.st);
     if (w - l < 1e-9) return v >= w ? 1 : 0;
     return Math.min(1, Math.max(0, (v - l) / (w - l)));

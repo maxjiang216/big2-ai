@@ -12,14 +12,14 @@
     <a href="https://github.com/maxjiang216/big2-ai" target="_blank" rel="noopener noreferrer">Big 2 AI (repo)</a>
   </nav>
 
-  <!-- AI loading screen: blocks play until the WASM engine + tables are ready. -->
+  <!-- AI loading screen: blocks play until the nets are ready. -->
   <div id="ai-loading">
     <div class="ai-loading-card">
       <h1>Big 2</h1>
       <p>Loading the AI opponent…</p>
       <div id="ai-progress-track"><div id="ai-progress-bar"></div></div>
       <p id="ai-progress-text">0%</p>
-      <p class="ai-loading-note">First load downloads ~54&nbsp;MB of trained tables (cached afterward).</p>
+      <p class="ai-loading-note">First load downloads two neural nets, about 11&nbsp;MB (cached afterward).</p>
     </div>
   </div>
 
@@ -36,9 +36,9 @@
   <!-- Game board (always in DOM; overlay covers it when needed) -->
   <div id="game-board">
     <div id="score-bar">
-      <div>CPU: <strong><span id="cpu-score">0</span></strong> pts</div>
+      <div>CPU: <strong><span id="cpu-score">0</span></strong> <span class="score-unit">pts</span></div>
       <div id="series-status">First to 50 pts wins the series</div>
-      <div>You: <strong><span id="player-score">0</span></strong> pts</div>
+      <div>You: <strong><span id="player-score">0</span></strong> <span class="score-unit">pts</span></div>
     </div>
 
     <div id="cpu-area">

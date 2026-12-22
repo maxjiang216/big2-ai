@@ -9,6 +9,8 @@ import {
 
 // ─── State ────────────────────────────────────────────────────────────────────
 const state = {
+  /** 'series': first to 50 points; 'single': every game stands alone. */
+  mode: 'series',
   gamePhase: 'menu',   // 'menu' | 'play' | 'gameover' | 'series-over'
   showRules: false,    // rules overlay sits on top without changing gamePhase
   rulesPage: 1,
@@ -19,6 +21,8 @@ const state = {
   turn: true,          // true = player's turn
   playerScore: 0,
   cpuScore: 0,
+  playerWins: 0,       // single games won since the menu
+  cpuWins: 0,
   lastWinner: null,    // 'player' | 'cpu' | null (for series initiative)
   gameResult: null,
   invalidMove: false,
@@ -79,11 +83,12 @@ function deal() {
   state.cpu    = sortHand(deck.slice(16, 32));
   // third pile (32-47) is unused
 
-  // Initiative: previous series-game winner leads; first game uses lowest spade rule
+  // Initiative: the previous winner leads in a series; the first game and single games
+  // use the lowest spade rule (lastWinner stays null)
   if (state.lastWinner === 'player') { state.turn = true;  return; }
   if (state.lastWinner === 'cpu')    { state.turn = false; return; }
 
-  // First game: find lowest spade (3♠ → 4♠ → … → 2♠)
+  // Find lowest spade (3♠ → 4♠ → … → 2♠)
   for (let i = 3; i <= 15; i++) {
     const n = ((i - 1) % 13) + 1;
     if (findCard(n, '0', true))  { state.turn = true;  return; }
@@ -104,9 +109,14 @@ function endGame(winner) {
 
   pushHistory('system', winner === 'player' ? 'You won the hand.' : 'CPU won the hand.');
 
-  state.lastWinner = winner;
-  if (winner === 'player') state.playerScore += points;
-  else                     state.cpuScore    += points;
+  if (state.mode === 'single') {
+    if (winner === 'player') state.playerWins++;
+    else                     state.cpuWins++;
+  } else {
+    state.lastWinner = winner;
+    if (winner === 'player') state.playerScore += points;
+    else                     state.cpuScore    += points;
+  }
 
   const seriesWon    = state.playerScore >= 50 || state.cpuScore >= 50;
   const seriesWinner = state.playerScore >= 50 ? 'player'
@@ -128,7 +138,7 @@ function queueSimulation() {
   const tally = state.tally;
   const entry = { actual: signedPoints(state.gameResult), plies: state.plies, sim: null, failed: false };
   tally.push(entry);
-  const cancelled = () => state.tally !== tally;   // a new series
+  const cancelled = () => state.tally !== tally;   // a new series, or back to the menu
   simChain = simChain.then(async () => {
     if (cancelled()) return;
     try {
@@ -151,15 +161,23 @@ const signed = (n) => (n > 0 ? '+' : n < 0 ? '−' : '') + Math.abs(n);
 function luckHtml() {
   const last = state.tally[state.tally.length - 1];
   if (!last) return '';
+  const single = state.mode === 'single';
   let hand;
   if (last.failed) hand = 'The CPU’s try with your cards failed (see the browser console).';
   else if (!last.sim) hand = 'The CPU is now playing this hand with your cards…';
   else {
     const r = last.sim.result, par = signedPoints(r);
-    hand = `With your cards the CPU ${r.winner === 'player' ? 'won' : 'lost'} (<strong>${signed(par)}</strong>).
+    hand = single ? `With your cards the CPU ${r.winner === 'player' ? 'won' : 'lost'}${r.winner === state.gameResult.winner ? ' too' : ''}.`
+      : `With your cards the CPU ${r.winner === 'player' ? 'won' : 'lost'} (<strong>${signed(par)}</strong>).
       You: <strong>${signed(last.actual)}</strong>. Difference: <strong>${signed(last.actual - par)}</strong>.`;
   }
   const done = state.tally.filter((e) => e.sim);
+  if (single) {
+    const won = (f) => done.filter((e) => f(e) > 0).length;
+    return `<p class="overlay-sub">${hand}</p>` + (!done.length ? '' :
+      `<p class="overlay-sub">${done.length} of ${state.tally.length} games compared: you won
+        <strong>${won((e) => e.actual)}</strong>, the CPU with your cards <strong>${won((e) => signedPoints(e.sim.result))}</strong></p>`);
+  }
   const par = done.reduce((t, e) => t + signedPoints(e.sim.result), 0);
   const actual = done.reduce((t, e) => t + e.actual, 0);
   const series = !done.length ? '' : `<p class="overlay-sub">Series, ${done.length} of ${state.tally.length} hands compared:
@@ -203,6 +221,7 @@ function recordPly(who, moveId, played, info) {
     discard: state.discard.slice(),
     lastMove: state.lastMoveId,
     history: state.moveHistory.slice(),
+    mode: state.mode,
     playerPts: state.playerScore,
     cpuPts: state.cpuScore,
     info: info || null,
@@ -282,7 +301,8 @@ function cpuRequest(playerMove) {
     oppCount: state.player.length,
     lastMove: state.lastMoveId,
     history: state.moveHistory.slice(),
-    myPts: state.cpuScore,      // series-aware net: CPU's own points
+    mode: state.mode,           // which net plays (worker.js netFor)
+    myPts: state.cpuScore,      // CPU's own points
     oppPts: state.playerScore,  // human opponent's points
   };
   if (playerMove !== undefined) {
@@ -387,8 +407,11 @@ function renderBoard() {
   const reviewing = state.gamePhase === 'review';
 
   // Scores
-  document.getElementById('player-score').textContent = state.playerScore;
-  document.getElementById('cpu-score').textContent    = state.cpuScore;
+  const single = state.mode === 'single';
+  document.getElementById('player-score').textContent = single ? state.playerWins : state.playerScore;
+  document.getElementById('cpu-score').textContent    = single ? state.cpuWins : state.cpuScore;
+  document.querySelectorAll('.score-unit').forEach((el) => { el.textContent = single ? 'won' : 'pts'; });
+  document.getElementById('series-status').textContent = single ? 'Single games' : 'First to 50 pts wins the series';
 
   // CPU hand (face-down during play; revealed face-up at hand's end)
   renderHand(state.cpu, document.getElementById('cpu-hand'), !reviewing, null);
@@ -505,41 +528,44 @@ function renderOverlay() {
   content.innerHTML = '';
 
   if (state.gamePhase === 'menu') {
-    const hasScore = state.playerScore + state.cpuScore > 0;
     content.innerHTML = `
       <h1 class="overlay-title">Big 2</h1>
       <p class="overlay-sub">Shanghainese card game — 2 players</p>
-      ${hasScore ? `
-      <div class="overlay-scores">
-        <span>You: <strong>${state.playerScore}</strong> pts</span>
-        <span>CPU: <strong>${state.cpuScore}</strong> pts</span>
-      </div>` : ''}
       <div class="overlay-btns">
-        <button id="start-btn" class="btn btn-green">New Game</button>
+        <button id="series-btn" class="btn btn-green">Series to 50</button>
+        <button id="single-btn" class="btn btn-green">Single game</button>
         <button id="rules-btn-menu" class="btn btn-indigo">Rules</button>
       </div>
+      <p class="overlay-sub menu-note">In a series, the winner of each game scores the cards left in the other hand. In a single game, only winning counts. The CPU plays for whichever you choose.</p>
     `;
-    document.getElementById('start-btn').addEventListener('click', startGame);
+    document.getElementById('series-btn').addEventListener('click', () => begin('series'));
+    document.getElementById('single-btn').addEventListener('click', () => begin('single'));
     document.getElementById('rules-btn-menu').addEventListener('click', showRulesOverlay);
 
   } else if (state.gamePhase === 'gameover') {
     const r = state.gameResult;
     const youWon = r.winner === 'player';
+    const single = state.mode === 'single';
     content.innerHTML = `
       <h1 class="overlay-title">${youWon ? 'You Win!' : 'CPU Wins'}</h1>
       <p class="overlay-sub">${youWon ? 'CPU' : 'You'} had <strong>${r.loserRemaining}</strong> card${r.loserRemaining !== 1 ? 's' : ''} remaining</p>
+      ${single ? `
+      <div class="overlay-scores">
+        <span>You: <strong>${state.playerWins}</strong> won</span>
+        <span>CPU: <strong>${state.cpuWins}</strong> won</span>
+      </div>` : `
       <p class="overlay-sub">Points earned: <strong>${r.points}</strong>${r.bonus ? ` (${r.loserRemaining}-card bonus)` : ''}</p>
       <div class="overlay-scores">
         <span>You: <strong>${state.playerScore}</strong> pts</span>
         <span class="series-note">First to 50 pts wins series</span>
         <span>CPU: <strong>${state.cpuScore}</strong> pts</span>
-      </div>
+      </div>`}
       ${luckHtml()}
       <div class="overlay-btns">
         ${r.seriesWon
           ? `<button id="series-result-btn" class="btn btn-green">Series Result</button>`
-          : `<button id="next-game-btn" class="btn btn-green">Next Game</button>
-             <button id="new-series-btn" class="btn btn-gray">New Series</button>`}
+          : `<button id="next-game-btn" class="btn btn-green">${single ? 'Play Again' : 'Next Game'}</button>
+             <button id="menu-btn" class="btn btn-gray">${single ? 'Menu' : 'Quit Series'}</button>`}
         <button id="replay-btn-over" class="btn btn-indigo">Replay hand</button>
         ${simButton()}
       </div>
@@ -553,7 +579,7 @@ function renderOverlay() {
       });
     } else {
       document.getElementById('next-game-btn').addEventListener('click', startGame);
-      document.getElementById('new-series-btn').addEventListener('click', newSeries);
+      document.getElementById('menu-btn').addEventListener('click', toMenu);
     }
 
   } else if (state.gamePhase === 'series-over') {
@@ -567,14 +593,16 @@ function renderOverlay() {
       </div>
       ${luckHtml()}
       <div class="overlay-btns">
-        <button id="new-series-btn2" class="btn btn-green">New Series</button>
+        <button id="new-series-btn" class="btn btn-green">New Series</button>
+        <button id="menu-btn" class="btn btn-gray">Menu</button>
         <button id="replay-btn-series" class="btn btn-indigo">Replay last hand</button>
         ${simButton()}
       </div>
     `;
     document.getElementById('replay-btn-series').addEventListener('click', openReplay);
     document.getElementById('sim-btn')?.addEventListener('click', openSimulation);
-    document.getElementById('new-series-btn2').addEventListener('click', newSeries);
+    document.getElementById('new-series-btn').addEventListener('click', () => begin('series'));
+    document.getElementById('menu-btn').addEventListener('click', toMenu);
   }
 }
 
@@ -621,7 +649,7 @@ function getRulesPages() {
         <p><strong>Goal:</strong> Be the first to play all your cards. In a series, accumulate points by leaving your opponent with more cards.</p>
         <p><strong>Deck:</strong> Standard 52-card deck — remove three 2s and one Ace, leaving one 2 and three Aces. Suits are ignored; only ranks matter.</p>
         <p><strong>Deal:</strong> Shuffle and split into three piles of 16. Each player takes one pile; the third is unused so hands are partly unknown.</p>
-        <p><strong>Initiative:</strong> The player with 3♠ goes first. If neither has it, check 4♠, 5♠, … In subsequent games of a series, the previous winner leads.</p>
+        <p><strong>Initiative:</strong> The player with 3♠ goes first. If neither has it, check 4♠, 5♠, … In a series, the previous winner leads every game after the first.</p>
       `,
     },
     {
@@ -653,7 +681,8 @@ function getRulesPages() {
           <li>13 cards remaining: 20 points</li>
         </ul>
         <p><strong>Series:</strong> The first player to reach <strong>50 points</strong> wins the series. The winner of each game leads the next.</p>
-        <p>Use the <em>New Series</em> button at any time to reset scores and start fresh.</p>
+        <p><strong>Single game:</strong> No points: only winning counts, however many cards are left.</p>
+        <p>After any game you can go back to the menu to switch or start fresh.</p>
       `,
     },
   ];
@@ -691,12 +720,24 @@ function startGame() {
   }
 }
 
-function newSeries() {
+function begin(mode) {
+  state.mode = mode;
+  resetScores();
+  startGame();
+}
+
+function resetScores() {
   state.playerScore = 0;
   state.cpuScore    = 0;
+  state.playerWins  = 0;
+  state.cpuWins     = 0;
   state.lastWinner  = null;
   state.gameResult  = null;
   state.tally       = [];
+}
+
+function toMenu() {
+  resetScores();
   state.gamePhase   = 'menu';
   state.showRules   = false;
   state.history     = [];
