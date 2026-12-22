@@ -242,16 +242,20 @@ function previewHint() {
   previewHand(ui('player-hand'), state.player, id == null ? null : Big2.cardsForMove(id));
 }
 
-function selectHint(moveId) {
-  if (state.gamePhase !== 'play' || !state.turn || !ui('live-engine').checked) return;
-  const hand = countsFromCards(state.player);
-  if (!Big2.legalMoves(hand, state.lastMoveId).includes(moveId)) return;
+function selectPlayerCards(moveId) {
   const remaining = Big2.cardsForMove(moveId).slice();
   for (const card of state.player) {
     const rank = numToIdx(card.number);
     card.selected = remaining[rank] > 0;
     if (card.selected) remaining[rank]--;
   }
+}
+
+function selectHint(moveId) {
+  if (state.gamePhase !== 'play' || !state.turn || !ui('live-engine').checked) return;
+  const hand = countsFromCards(state.player);
+  if (!Big2.legalMoves(hand, state.lastMoveId).includes(moveId)) return;
+  selectPlayerCards(moveId);
   state.invalidMove = false;
   renderBoard();
   if (moveId === Big2.kPASS) ui('pass-btn').focus();
@@ -957,6 +961,11 @@ async function runCpuTurn() {
 // ─── Event Handlers ───────────────────────────────────────────────────────────
 document.getElementById('play-btn').addEventListener('click', () => {
   if (!state.turn || state.gamePhase !== 'play') return;
+  if (!state.player.some(card => card.selected)) {
+    const plays = Big2.legalMoves(countsFromCards(state.player), state.lastMoveId)
+      .filter(moveId => moveId !== Big2.kPASS);
+    if (plays.length === 1) selectPlayerCards(plays[0]);
+  }
   const type = getPlay();
   if (validPlay(type, state.currType)) {
     state.invalidMove = false;
