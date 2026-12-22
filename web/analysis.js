@@ -1,0 +1,245 @@
+import engine from './ai.js';
+import { moveLabel, requestForPly, cardCounts } from './replay.js';
+import { mostLikelyHand } from './belief.js';
+import { rankLabel, suitSymbol, isRed } from './cards.js';
+import { loadHand, legal, advance, perspective, grade } from './positions.js';
+
+const $ = id => document.getElementById(id);
+const label = id => moveLabel(engine.move(id));
+const seat = who => who === 'cpu' ? 'CPU' : 'You';
+const pct = v => v == null ? '—' : (100*v).toFixed(2)+'%';
+const button = (title, click) => {
+  const b = document.createElement('button');
+  b.textContent = title;
+  b.onclick = click;
+  return b;
+};
+let main = [], branches = [], current, side = 'player', running = true;
+let job, reviewing = false, generation = 0, all = false, selected, order = [];
+const moves = $('moves');
+const chance = p => p.info ? perspective(p.info.value,p.who,side) : null;
+const objective = p => p.mode === 'series' && !(p.cpuPts === 49 && p.playerPts === 49) ? 'series' : 'hand';
+const result = p => grade(p.info,p.moveId,p.options.length === 1);
+
+function node(p) {
+  return {...p, options:p.winner ? [] : legal(p,engine)};
+}
+
+function record() {
+  $('record').replaceChildren();
+  $('graph').replaceChildren();
+  function add(p, prefix) {
+    const b = button('',()=>go(p));
+    p.entry = b;
+    p.prefix = prefix;
+    $('record').append(b);
+    if (!p.base) {
+      p.bar = button('',()=>go(p));
+      $('graph').append(p.bar);
+    }
+    updateRecord(p);
+  }
+  main.forEach((p,i)=>add(p,(i+1)+'. '));
+  branches.forEach((line,i)=>{
+    $('record').append(document.createElement('br'));
+    line.forEach((p,j)=>add(p,'↳ '+(i+1)+' · '+(p.history.length+1)+'. '));
+  });
+}
+
+function updateRecord(p) {
+  const mark = result(p)?.mark;
+  p.entry.textContent = p.prefix + (p.winner ? seat(p.winner)+' won' :
+    seat(p.who)+' · '+(p.moveId == null ? 'Choose' : label(p.moveId))) + (mark ? ' · '+mark : '');
+  p.entry.setAttribute('aria-current',String(p === current));
+  if (p.bar) {
+    const v = chance(p);
+    p.bar.title = p.entry.textContent+' · '+pct(v);
+    p.bar.setAttribute('aria-label',p.bar.title);
+    p.bar.setAttribute('aria-current',String(p === (current.base || current)));
+    p.bar.innerHTML = v == null ? '' : '<span style="height:'+100*v+'%"></span>';
+  }
+}
+
+function drawHands(p) {
+  const counts = cardCounts(p);
+  const up = p.info ? engine.cardsForMove(p.info.moveId).slice() : [];
+  $('hands').innerHTML = ['cpu','player'].map(who=>{
+    const cards = p[who+'Hand'];
+    return '<strong>'+seat(who)+' · '+cards.length+'</strong><div class="fan">'+cards.map(c=>{
+      const raised = who === p.who && up[(c.number+10)%13]-- > 0;
+      return '<b class="'+(raised?'up ':'')+(isRed(c.suit)?'red':'')+'">'+rankLabel(c.number)+'<br>'+suitSymbol(c.suit)+'</b>';
+    }).join('')+'</div>';
+  }).join('<p>Table · '+(p.lastMove ? label(p.lastMove) : 'Open lead')+'</p>');
+  const guess = p.probs && mostLikelyHand(p.probs,requestForPly(p).oppCount,counts.map(c=>c.unseen));
+  $('guess').textContent = guess ? 'Mover’s guess · '+guess.counts.flatMap((n,i)=>Array(n).fill(counts[i].rank)).join(' ') : '';
+}
+
+function draw() {
+  const p = current, info = p.info;
+  updateRecord(p);
+  drawHands(p);
+  $('evaluation').textContent = seat(side)+' · '+objective(p)+' win '+pct(chance(p));
+  document.querySelector('meter').value = chance(p) ?? .5;
+  document.querySelector('meter').hidden = !info;
+  $('toggle').textContent = running ? 'Stop' : 'Start';
+  $('toggle').disabled = !!p.winner || reviewing;
+  $('review').textContent = reviewing ? 'Cancel review · '+reviewing : 'Review whole hand';
+  $('turn').textContent = p.winner ? seat(p.winner)+' won' : seat(p.who)+' to play';
+  $('status').textContent = (info ? info.looks+' looks · '+(info.reason === 'search' ? '' : info.reason+' · ') : '') +
+    (p.winner ? 'Line complete' : reviewing ? 'Reviewing' : info?.capped ? 'Look cap reached' :
+     p.done ? 'Complete' : running ? 'Searching…' : 'Paused');
+  const list = (info?.candidates ?? []).slice().sort((a,b)=>
+    (b.moveId===info.moveId)-(a.moveId===info.moveId) || b.checked-a.checked || b.value-a.value);
+  const ids = list.slice(0,all?list.length:5).map(c=>c.moveId);
+  if (list.some(c=>c.moveId===p.moveId) && !ids.includes(p.moveId)) ids.push(p.moveId);
+  // Keep targets in place during pointer and keyboard interaction.
+  if (!order.length || !(moves.matches(':hover') || moves.contains(document.activeElement))) order = ids;
+  while (moves.children.length > order.length) moves.lastChild.remove();
+  order.forEach((id,i)=>{
+    const rank = list.findIndex(c=>c.moveId===id), c = list[rank];
+    if (!c) return;
+    const b = moves.children[i] || moves.appendChild(button('',null));
+    b.onclick = ()=>{ selected=id; $('choice').value=id; draw(); };
+    b.setAttribute('aria-pressed',String(selected===id));
+    const best = id === info.moveId;
+    b.className = best ? 'best' : '';
+    const loss = result(p)?.loss;
+    const chips = engine.cardsForMove(id).map((n,r)=>('<i>'+rankLabel((r+2)%13+1)+'</i>').repeat(n)).join('');
+    b.innerHTML = '<span>#'+(rank+1)+' '+label(id)+'<small>'+chips+'</small></span>'+
+      '<span>'+pct(c.checked ? c.value : null)+'<small>'+c.visits+' looks</small></span>'+
+      '<span>'+(best?'★ Best ':'')+(id===p.moveId?'Played '+(loss==null?'':'−'+(loss*100).toFixed(2)+' pp'):'')+
+      '<small>'+(c.checked?'Checked':'Partial')+'</small></span>';
+  });
+  $('more').hidden = list.length <= 5;
+  $('more').textContent = all ? 'Top five' : 'Show all ('+list.length+')';
+  const c = list.find(x=>x.moveId===selected);
+  $('detail').innerHTML = c ? '<strong>'+label(selected)+' · likely replies</strong><br>'+
+    (c.replies.slice(0,5).map(r=>label(r.moveId)+(r.members.length>1?' or similar':'')+' '+pct(r.prob)).join(' · ') || 'No replies recorded')+
+    '<br>Line · '+[selected,...(c.noReply?[0]:[]),...c.line.map(x=>x.moveId)].map(label).join(' → ') : '';
+}
+
+function stop() {
+  ++generation;
+  job?.cancel();
+  job = null;
+  reviewing = false;
+}
+
+async function search(whole=false) {
+  stop();
+  const token = generation;
+  try {
+    for (const [i,p] of (whole ? main : [current]).entries()) {
+      if (whole) reviewing = (i+1)+' / '+main.length;
+      draw();
+      if (p.winner) continue;
+      const req = requestForPly(p,500);
+      if (!whole && !p.probs) {
+        job = engine.beliefs([{...req,ownerToMove:true}]);
+        const [probs] = await job;
+        if (token !== generation) return;
+        p.probs = probs;
+        drawHands(p);
+      }
+      if (!whole && (!running || p.done)) return;
+      const publish = info => {
+        if (token !== generation || (p.info && p.info.looks > info.looks)) return;
+        p.info = info;
+        if (current===p) draw();
+        else updateRecord(p);
+      };
+      job = engine.analyse({...req,played:p.moveId,whole},publish);
+      const info = await job;
+      if (token !== generation) return;
+      if (!whole) p.done = true;
+      publish(info);
+    }
+    if (whole) search();
+  } catch (e) {
+    if (token !== generation) return;
+    stop();
+    running = false;
+    $('error').textContent = e.message;
+    draw();
+  }
+}
+
+function go(p) {
+  if (!p) return;
+  const old = current;
+  current = p;
+  if (old) updateRecord(old);
+  selected = null;
+  order = [];
+  all = false;
+  moves.replaceChildren();
+  $('score').textContent = p.mode==='series' ? 'Series · You '+p.playerPts+' – '+p.cpuPts+' CPU' : 'Single game';
+  $('choice').replaceChildren(...p.options.map(id=>new Option(label(id),id)));
+  $('try').disabled = !!p.winner;
+  $('real').disabled = !p.base;
+  $('prev').disabled = !p.prev;
+  $('next').disabled = !p.next;
+  draw();
+  p.entry.scrollIntoView({block:'nearest'});
+  if (!reviewing) search();
+}
+
+$('try').onclick = ()=>{
+  const id = Number($('choice').value);
+  if (current.moveId===id && current.next) return go(current.next);
+  let p = current;
+  if (!p.base || p.next) {
+    const base = p.base || p;
+    const line = [];
+    branches.push(line);
+    p = {...p,base,line,prev:p,bar:null,info:null,done:false};
+    line.push(p);
+  }
+  p.moveId = id;
+  p.done = false;
+  p.next = {...node(advance(p,id,engine)),base:p.base,line:p.line,prev:p};
+  p.line.push(p.next);
+  record();
+  go(p.next);
+};
+$('real').onclick = ()=>go(current.base);
+$('prev').onclick = ()=>go(current.prev);
+$('next').onclick = ()=>go(current.next);
+$('flip').onclick = ()=>{
+  side = side==='player'?'cpu':'player';
+  main.forEach(updateRecord);
+  draw();
+};
+$('more').onclick = ()=>{ all=!all; order=[]; draw(); };
+$('toggle').onclick = ()=>{ running=!running; search(); };
+$('review').onclick = ()=>search(!reviewing);
+document.addEventListener('keydown',e=>{
+  if (!current || ['SELECT','INPUT'].includes(e.target.tagName) || e.altKey || e.ctrlKey || e.metaKey) return;
+  const dest = {Home:main[0],End:main.at(-1),ArrowLeft:current.prev,ArrowRight:current.next}[e.key];
+  if (dest) { e.preventDefault(); go(dest); }
+});
+
+const ready = engine.init().then(()=>{ $('error').textContent=''; });
+async function openHand(source) {
+  try {
+    await ready;
+    const rows = loadHand(JSON.parse(await source),engine).map(node);
+    stop();
+    current = rows[0];
+    main = rows;
+    branches = [];
+    running = true;
+    rows.forEach((p,i)=>{ p.prev=rows[i-1]; p.next=rows[i+1]; });
+    $('error').textContent='';
+    document.querySelector('main').hidden=false;
+    record();
+    go(current);
+  } catch(e) { $('error').textContent='Cannot open hand · '+e.message; }
+}
+$('file').onchange = e=>{ if (e.target.files.length) openHand(e.target.files[0].text()); };
+document.addEventListener('dragover',e=>e.preventDefault());
+document.addEventListener('drop',e=>{
+  e.preventDefault();
+  if (e.dataTransfer.files.length) openHand(e.dataTransfer.files[0].text());
+});
+if (location.hash==='#last') openHand(sessionStorage.getItem('analysis'));

@@ -228,6 +228,11 @@ function recordPly(who, moveId, played, info) {
   });
 }
 
+function openAnalysis() {
+  sessionStorage.setItem("analysis", JSON.stringify({ plies: state.plies.map(({info, analyses, belief, ...p}) => p) }));
+  window.open("./analysis.html#last", "_blank");
+}
+
 function openReplay() {
   replay.open(state.plies, state.gameResult);
 }
@@ -567,10 +572,12 @@ function renderOverlay() {
           : `<button id="next-game-btn" class="btn btn-green">${single ? 'Play Again' : 'Next Game'}</button>
              <button id="menu-btn" class="btn btn-gray">${single ? 'Menu' : 'Quit Series'}</button>`}
         <button id="replay-btn-over" class="btn btn-indigo">Replay hand</button>
+        <button id="analysis-btn" class="btn btn-indigo">Analyse</button>
         ${simButton()}
       </div>
     `;
     document.getElementById('replay-btn-over').addEventListener('click', openReplay);
+    document.getElementById('analysis-btn').addEventListener('click', openAnalysis);
     document.getElementById('sim-btn')?.addEventListener('click', openSimulation);
     if (r.seriesWon) {
       document.getElementById('series-result-btn').addEventListener('click', () => {
@@ -596,10 +603,12 @@ function renderOverlay() {
         <button id="new-series-btn" class="btn btn-green">New Series</button>
         <button id="menu-btn" class="btn btn-gray">Menu</button>
         <button id="replay-btn-series" class="btn btn-indigo">Replay last hand</button>
+        <button id="analysis-btn" class="btn btn-indigo">Analyse</button>
         ${simButton()}
       </div>
     `;
     document.getElementById('replay-btn-series').addEventListener('click', openReplay);
+    document.getElementById('analysis-btn').addEventListener('click', openAnalysis);
     document.getElementById('sim-btn')?.addEventListener('click', openSimulation);
     document.getElementById('new-series-btn').addEventListener('click', () => begin('series'));
     document.getElementById('menu-btn').addEventListener('click', toMenu);

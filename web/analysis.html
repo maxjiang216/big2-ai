@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hand analysis · Big 2</title>
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="analysis.css">
+<nav><a href="./">‹ Big 2</a><strong>Hand analysis</strong>
+<label>Open or drop a saved hand <input id="file" type="file" accept=".json"></label></nav>
+<p id="error" role="alert">Loading engines…</p>
+<main hidden>
+<section>
+<div id="felt">
+<div id="score"></div>
+<div id="hands"></div>
+<div id="guess"></div>
+</div>
+<div class="tools"><button id="prev">← Back</button><button id="next">Next →</button>
+<button id="real">Real game</button><button id="review">Review whole hand</button></div>
+<div class="panel">
+<div class="tools"><strong id="evaluation"></strong><button id="flip">Flip side</button></div>
+<meter min="0" max="1" aria-label="Win chance"></meter>
+<p>Real game · choose a turn</p>
+<div id="graph"></div>
+<div id="record"></div>
+</div>
+</section>
+<section class="panel">
+<div class="tools"><h2 id="turn"></h2><button id="toggle">Stop</button></div>
+<p id="status"></p>
+<p>Win chances use only what the mover knew. They can jump when seats change. A losing move can still be correct.</p>
+<div id="moves"></div>
+<button id="more">Show all</button>
+<div id="detail"></div>
+<div class="tools"><select id="choice" aria-label="Legal move"></select><button id="try">Try move</button></div>
+<p>Try any legal move from either hand. Raised cards show the engine’s choice.</p>
+</section>
+</main>
+<script type="module" src="analysis.js"></script>
+</html>

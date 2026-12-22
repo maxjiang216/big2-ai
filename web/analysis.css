@@ -1,0 +1,29 @@
+main {width:min(1140px,100%); display:grid; grid-template-columns:1.15fr 1fr; gap:16px; align-items:start}
+[hidden]{display:none!important}
+section {min-width:0}
+.panel,#felt {padding:16px;border-radius:16px;background:#1e293b}
+#felt {background:linear-gradient(125deg,#115e50,#064537);border:2px solid #348675}
+.tools {display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin:10px 0;justify-content:space-between}
+button,select {border:1px solid #475569;background:#334155;color:white;border-radius:8px;padding:9px;cursor:pointer;font:inherit;font-size:.88rem}
+button:hover,button[aria-current=true],#try,#review {background:#4f46e5}
+button:disabled {opacity:.55;cursor:default}
+:focus-visible {outline:3px solid #fde68a}
+p,#guess,#status {color:#cbd5e1;font-size:.87rem;margin:10px 0;line-height:1.5}
+#error {color:#fecaca}
+.fan {display:flex;margin:22px 0 14px; padding-right:20px}
+.fan b {background:#fafafa;color:#172033;border-radius:5px;padding:4px;min-width:0;width:34px;height:58px;box-shadow:0 2px 4px #0004;line-height:1.2}
+.fan b.red {color:#b91c1c}
+.fan b.up {transform:translateY(-12px);background:#fef08a}
+#moves button {display:grid;grid-template-columns:2fr 1fr 1fr;align-items:center;text-align:left;width:100%;margin:5px 0;min-height:70px;font-variant-numeric:tabular-nums}
+#moves .best {border-color:#86efac;background:#065f46}
+#moves small {display:block;color:#dbeafe}
+#moves i {font: bold 12px system-ui;background:white;color:#172033;padding:1px 2px;margin-right:1px;border-radius:2px}
+#detail {line-height:1.7;margin-top:12px}
+meter {width:100%;height:24px}
+#graph {display:flex;height:84px;background:linear-gradient(#111827 49%,#475569 50%,#111827 51%);margin-bottom:12px}
+#graph button {position:relative;flex:1;padding:0;border:0;border-radius:0;background:none}
+#graph button:hover,#graph button[aria-current=true]{background:#475569}
+#graph span {position:absolute;left:5%;width:90%;background:#6ee7b7;bottom:0;min-height:2px}
+#record {max-height:280px;overflow:auto}
+#record button {margin:2px;text-align:left}
+@media(max-width:850px){main{grid-template-columns:100%}body{padding:8px}.panel,#felt{padding:10px}#record{max-height:120px}.fan b{font-size:13px;padding:3px 1px;height:44px}.fan{padding-right:0}#moves button{font-size:12px}}
