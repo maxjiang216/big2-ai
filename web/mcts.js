@@ -54,10 +54,33 @@ function newNode(st) {
     replies: null,      // depth2, opponent nodes below the root: every reply, unmerged
     noReplies: false,   // depth2: opponent node expanded without keeping its replies
     opened: false,      // depth2 phase 2: our likely moves here were asked for at once
+    frValid: false, frNext: -1, frScore: 0, frSd: 0,   // frontier cache (frontEval)
   };
 }
 
 const edgeN = (e) => (e.child ? e.child.N : 0);
+
+// Complementary error function: series below 2, continued fraction above.
+function erfc(x) {
+  if (x < 0) return 2 - erfc(-x);
+  if (x < 2) {
+    let term = x, sum = x;
+    for (let k = 1; k < 60; ++k) { term *= -x * x / k; sum += term / (2 * k + 1); }
+    return 1 - sum * 2 / Math.sqrt(Math.PI);
+  }
+  let f = 0;
+  for (let k = 60; k > 0; --k) f = (k / 2) / (x + f);
+  return Math.exp(-x * x) / (Math.sqrt(Math.PI) * (x + f));
+}
+
+// Error of a leaf the net values at v.
+const leafErr = (v) => Math.sqrt(Math.max(0, v * (1 - v)));
+
+// Chance that a value `gap` below the best ends above it, both with room sdA, sdB.
+function overtake(gap, sdA, sdB, scale) {
+  const s = scale * Math.sqrt(sdA * sdA + sdB * sdB) + 1e-3;
+  return 0.5 * erfc(gap / (s * Math.SQRT2));
+}
 
 export class Search {
   constructor(tbl, rootState, history, cfg) {
@@ -83,6 +106,16 @@ export class Search {
     // Second phase by UCB over every root move, paused ones included (C++ ucb_c):
     // value + ucbC * sqrt(ln(T + 1) / (1 + n)). 0: turns among the top 4/2 finished moves.
     this.ucbC = cfg.ucbC ?? 0;
+    // Second phase by frontier (C++ SearchConfig::frontier = 3): ask the position,
+    // anywhere below a finished root move, with the largest relevance x reach x leaf
+    // error. Overrides ucbC.
+    this.frontier = cfg.frontier ?? false;
+    this.frSd = cfg.frSd ?? 1;
+    // Stop once the leader's value - stopK * room to move beats every other move's
+    // value + stopK * room (C++ stop_k). 0: off.
+    this.stopK = cfg.stopK ?? 0;
+    this.stopChecked = 0;
+    this.settled = false;      // nothing left worth asking
     // Proven wins at every node of ours (forcedWin): how many moves they could answer
     // a proven line may contain. 0: only unbeatable moves.
     this.proofBeatable = cfg.proofBeatable ?? 1;
@@ -396,6 +429,7 @@ export class Search {
 
   // Split merged replies back into one edge each; the searched one keeps its subtree.
   unmerge(n) {
+    n.frValid = false;
     if (n.st.side === kUs || !n.replies) return;
     const edges = n.replies.map((r) => {
       const old = n.edges.find((o) => o.moveId === r.moveId);
@@ -487,10 +521,165 @@ export class Search {
 
   // False once `looks` are enough. Depth 2 always completes its first phase.
   wantsMore(looks) {
+    if (this.settled) return false;
+    if (this.stopK > 0 && this.depth2 && this.phase1Looks >= 0 && looks < this.sims &&
+        looks - this.stopChecked >= 16) {
+      this.stopChecked = looks;
+      if (this.confident()) { this.settled = true; return false; }
+    }
     if (looks < this.sims) return true;
     if (!this.depth2 || this.root.terminal || this.phase1Looks >= 0) return false;
     if (!this.root.expanded) return true;
     return this.nextUnchecked().edge !== null;
+  }
+
+  // Room to move (standard deviation) of a node's value: a net value v may be off by
+  // sqrt(v(1-v)), a finished game by 0; opponent replies combine by chance as
+  // independent errors, our node is as unsure as its best looked-at answer.
+  uncertainty(n) {
+    if (!n || !n.expanded) return 0.5;
+    if (n.terminal || n.forcedWinMove !== -1) return 0;
+    if (n.st.side === kUs) {
+      let best = null;
+      for (const e of n.edges)
+        if (e.child && e.child.expanded && (!best || e.child.value > best.value)) best = e.child;
+      return best ? this.uncertainty(best) : leafErr(n.nnValue);
+    }
+    let v = 0;
+    for (const e of n.edges) {
+      let d;
+      if (e.child && e.child.expanded) d = this.uncertainty(e.child);
+      else if (this.tbl.moves[e.moveId].total === n.st.oppSize) d = 0;
+      else d = leafErr(e.moveValue);
+      v += e.prior * e.prior * d * d;
+    }
+    return Math.sqrt(v);
+  }
+
+  // The leader is safe: no other root move can still be expected to pass it.
+  confident() {
+    let lead = null;
+    for (const e of this.root.edges)
+      if (this.finished(e) && (!lead || e.child.value > lead.child.value)) lead = e;
+    if (!lead) return false;
+    const lo = lead.child.value - this.stopK * this.uncertainty(lead.child);
+    for (const e of this.root.edges) {
+      if (e === lead) continue;
+      if (!e.child || !e.child.expanded) return false;
+      const hi = this.finished(e) ? e.child.value + this.stopK * this.uncertainty(e.child)
+                                  : this.replyBound(e.child).bestCase;
+      if (hi >= lo) return false;
+    }
+    return true;
+  }
+
+  // A subtree's best score of a position to ask and its room to move, cached in the
+  // node. next: index of the edge toward that position; -2 at our node: open it.
+  frontEval(n) {
+    if (!n || n.terminal || n.forcedWinMove !== -1 || !n.expanded) return { score: 0, sd: 0 };
+    if (n.frValid) return { score: n.frScore, sd: n.frSd };
+    let score = 0, sd = 0, next = -1;
+    if (n.st.side === kUs) {
+      const open = n.opened &&
+        Search.likelyEdges(n, this.skipMoves).every((e) => e.child && e.child.expanded);
+      if (!open) {
+        score = sd = leafErr(n.nnValue);
+        next = -2;
+      } else {
+        const kids = new Array(n.edges.length);
+        let best = -1;
+        n.edges.forEach((e, i) => {
+          if (!e.child || !e.child.expanded) return;
+          kids[i] = this.frontEval(e.child);
+          if (best < 0 || e.child.value > n.edges[best].child.value) best = i;
+        });
+        if (best >= 0) {
+          const vb = n.edges[best].child.value, sdb = kids[best].sd;
+          sd = sdb;
+          n.edges.forEach((e, i) => {
+            if (!kids[i]) return;
+            // The best move's own error counts fully; a rival's by its chance to overtake.
+            const rel = i === best ? 1 : overtake(vb - e.child.value, kids[i].sd, sdb, this.frSd);
+            if (rel * kids[i].score > score) { score = rel * kids[i].score; next = i; }
+          });
+        }
+      }
+    } else {
+      let v = 0;
+      const tail = this.skippedFrom(n);   // edges are sorted by prior here
+      n.edges.forEach((e, i) => {
+        let sc = 0, d = 0;
+        if (this.tbl.moves[e.moveId].total === n.st.oppSize) {
+          // they go out: known
+        } else if (e.child && e.child.expanded) {
+          const k = this.frontEval(e.child);
+          d = k.sd; sc = k.score;
+        } else {
+          d = leafErr(e.moveValue);
+          sc = e.child && e.child.terminal ? 0 : d;
+        }
+        v += e.prior * e.prior * d * d;
+        if (i < tail && e.prior * sc > score) { score = e.prior * sc; next = i; }
+      });
+      sd = Math.sqrt(v);
+    }
+    n.frValid = true; n.frScore = Math.fround(score); n.frSd = Math.fround(sd); n.frNext = next;
+    return { score, sd };
+  }
+
+  // One frontier step. False: nothing worth asking.
+  askFrontier(out) {
+    const kids = [];
+    let lead = null;
+    for (const e of this.root.edges) {
+      if (!this.finished(e)) continue;   // paused moves wait
+      kids.push({ e, k: this.frontEval(e.child) });
+      if (!lead || e.child.value > lead.child.value) lead = e;
+    }
+    if (!lead) return false;
+    let leadSd = 0, v2 = -1, sd2 = 0;
+    for (const { e, k } of kids) {
+      if (e === lead) leadSd = k.sd;
+      else if (e.child.value > v2) { v2 = e.child.value; sd2 = k.sd; }
+    }
+    if (v2 < 0) return false;   // one move: nothing to decide
+    let top = null, best = 0;
+    for (const { e, k } of kids) {
+      const rel = e === lead ? overtake(lead.child.value - v2, leadSd, sd2, this.frSd)
+                             : overtake(lead.child.value - e.child.value, k.sd, leadSd, this.frSd);
+      if (rel * k.score > best) { best = rel * k.score; top = e; }
+    }
+    if (!top) return false;
+    this.stepInto(top);
+    const room = () => this.looks + out.length < this.sims;
+    for (;;) {
+      const n = this.path[this.path.length - 1];
+      n.frValid = false;
+      if (n.st.side === kUs && n.frNext === -2) {   // open it
+        n.opened = true;   // likeliest first; past the budget the rest wait
+        for (const e of Search.likelyEdges(n, this.skipMoves))
+          if ((!e.child || !e.child.expanded) && (out.length === 0 || room())) this.ask(e, out);
+        break;
+      }
+      if (n.frNext < 0) break;
+      const next = n.edges[n.frNext];
+      if (n.st.side !== kUs && (!next.child || !next.child.expanded)) {
+        // the chosen reply, and with it the likeliest other unasked ones of this node
+        this.ask(next, out);
+        const tail = this.skippedFrom(n);
+        for (let i = 0; i < tail && out.length < this.replyGroup && room(); ++i) {
+          const e = n.edges[i];
+          if (e !== next && (!e.child || !e.child.expanded) && this.tbl.moves[e.moveId].total !== n.st.oppSize)
+            this.ask(e, out);
+        }
+        break;
+      }
+      this.stepInto(next);
+    }
+    for (const n of this.path) n.frValid = false;
+    while (this.contenderLooks.length < this.root.edges.length) this.contenderLooks.push(0);
+    this.contenderLooks[this.root.edges.indexOf(top)] += Math.max(1, out.length);
+    return true;
   }
 
   // Add child of the path's end to the batch unless the game is over there.
@@ -586,6 +775,13 @@ export class Search {
           }
         } else if (!mv) {
           if (this.phase1Looks < 0) this.phase1Looks = this.looks;
+          if (this.frontier) {
+            const found = this.askFrontier(out);
+            if (out.length) { this.looks += out.length; return out; }
+            if (found) { ++this.looks; this.backup(); return out; }   // only proven wins asked
+            this.path = [this.root];   // nothing worth asking by frontier: the plain path
+            this.pathTokens = [];
+          }
           // UCB may pick a paused move: look at its unchecked replies first.
           const u = this.ucbC > 0 ? this.selectUcb(false) : null;
           if (u && !this.finished(u)) {
@@ -623,6 +819,7 @@ export class Search {
   }
 
   recomputeValue(n) {
+    n.frValid = false;   // what hangs below changed
     if (n.terminal || !n.expanded) return;
     if (n.st.side === kUs) {
       let best = -1.0, any = false;
@@ -649,6 +846,7 @@ export class Search {
   // netEval = { value, policy:[138], behavior:[458], qa:[458] }. No backup.
   expand(n, netEval, keepReplies) {
     n.expanded = true;
+    n.frValid = false;
     if (this.convertNet && this.seriesTable) {
       const win = this.winValue(n.st), loss = this.lossValue(n.st);
       const conv = (p) => loss + p * (win - loss);
