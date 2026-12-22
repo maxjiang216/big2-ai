@@ -487,7 +487,12 @@ function renderHand(cards, container, faceDown, onCardClick) {
   cards.forEach((card, i) => {
     const el = makeCardEl(card, false, faceDown);
     el.dataset.index = String(i);
-    if (onCardClick) el.addEventListener('click', () => onCardClick(i));
+    if (onCardClick) {
+      el.addEventListener('click', () => onCardClick(i));
+      el.addEventListener('contextmenu', event => {
+        if (onCardClick(i, true)) event.preventDefault();
+      });
+    }
     fan.appendChild(el);
   });
   container.appendChild(fan);
@@ -565,11 +570,15 @@ function renderBoard() {
   }
 
   // Player hand with click handlers
-  renderHand(state.player, document.getElementById('player-hand'), false, (i) => {
-    if (!state.turn || state.gamePhase !== 'play') return;
-    state.player[i].selected = !state.player[i].selected;
+  renderHand(state.player, document.getElementById('player-hand'), false, (i, selectRank = false) => {
+    if (!state.turn || state.gamePhase !== 'play') return false;
+    const card = state.player[i];
+    const group = selectRank ? state.player.filter(other => other.number === card.number) : [card];
+    const selected = !group.every(other => other.selected);
+    for (const other of group) other.selected = selected;
     state.invalidMove = false;
     renderBoard();
+    return true;
   });
 
   previewHint();
@@ -635,7 +644,9 @@ function renderOverlay() {
   const overlay = document.getElementById('overlay');
   const content = document.getElementById('overlay-content');
 
-  overlay.classList.toggle('sidebar-result', !state.showRules);
+  const host = state.showRules ? document.getElementById('layout') : document.getElementById('game-board');
+  if (overlay.parentElement !== host) host.appendChild(overlay);
+  overlay.classList.toggle('board-result', !state.showRules);
   // Rules overlay takes priority and doesn't change gamePhase
   if (state.showRules) {
     overlay.classList.remove('hidden');

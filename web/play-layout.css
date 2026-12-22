@@ -38,7 +38,6 @@ body > nav {max-width:none}
   white-space:normal;
 }
 #history-panel {width:auto}
-#overlay.sidebar-result {display:none}
 #ai-loading {position:static;background:none;display:block}
 #ai-loading .ai-loading-card {
   width:100%;
@@ -86,9 +85,18 @@ body > nav {max-width:none}
   #history-list {max-height:230px}
 }
 
-#overlay.sidebar-result:not(.hidden) {display:block;position:static;padding:0}
-#overlay.sidebar-result #overlay-backdrop {display:none}
-#overlay.sidebar-result #overlay-content {width:auto;padding:10px;box-shadow:none;gap:8px}
-#overlay.sidebar-result .overlay-title {font-size:1.2rem}
-#overlay.sidebar-result .overlay-btns .btn {padding:8px;font-size:.8rem}
+#overlay.board-result:not(.hidden) {display:block;position:static;padding:0;margin-top:6px}
+#overlay.board-result #overlay-backdrop {display:none}
+#overlay.board-result #overlay-content {
+  width:100%;
+  max-width:720px;
+  max-height:none;
+  margin-inline:auto;
+  padding:clamp(14px, 3vw, 24px);
+  box-shadow:none;
+  gap:12px;
+}
+#overlay.board-result .overlay-scores {flex-wrap:wrap}
+#overlay.board-result .overlay-btns {flex-wrap:wrap}
+#overlay.board-result .overlay-btns .btn {padding:9px 14px;font-size:.9rem}
 #layout.play-layout #result-btn {display:none!important}

@@ -34,12 +34,6 @@
     </div>
   </div>
 
-  <!-- Results render in the sidebar. Rules open as a dialog. -->
-  <div id="overlay" class="hidden">
-    <div id="overlay-backdrop"></div>
-    <div id="overlay-content"></div>
-  </div>
-
   </aside>
 
   <!-- Post-game replay: filled in by replay.js -->
@@ -81,6 +75,12 @@
         <button id="result-btn" class="btn btn-green" style="display:none">See result →</button>
       </div>
     </div>
+    <!-- Results appear below the board. Rules open as a dialog. -->
+    <div id="overlay" class="hidden">
+      <div id="overlay-backdrop"></div>
+      <div id="overlay-content"></div>
+    </div>
+
   </div>
 
   <aside id="history-panel" aria-label="Engine and move record">
