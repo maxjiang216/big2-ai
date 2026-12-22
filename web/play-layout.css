@@ -13,6 +13,8 @@ body > nav {max-width:none}
 }
 #game-sidebar {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
   gap: 18px;
   padding: 20px;
 }
@@ -38,7 +40,16 @@ body > nav {max-width:none}
 #history-panel {width:auto}
 #overlay.sidebar-result {display:none}
 #ai-loading {position:static;background:none;display:block}
-#ai-loading .ai-loading-card {padding:8px 0;gap:6px;align-items:stretch}
+#ai-loading .ai-loading-card {
+  width:100%;
+  padding:8px 0;
+  gap:6px;
+  align-items:stretch;
+  text-align:left;
+  font-size:.85rem;
+  overflow-wrap:anywhere;
+}
+#ai-loading #ai-progress-track {width:100%}
 #ai-loading h1, #ai-loading .ai-loading-note {display:none}
 #live-engine-panel {padding:10px 14px}
 #live-moves {display:grid;gap:4px;list-style:none}

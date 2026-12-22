@@ -16,16 +16,35 @@ export function createEngine() {
 
   async function init(onProgress) {
     if (onProgress) onProgress(0.1);
-    const moves = await (await fetch('./az_moves.json')).json();
+    const response = await fetch('./az_moves.json');
+    if (response.ok === false) throw new Error('Could not load the move table (HTTP ' + response.status + ')');
+    const moves = await response.json();
     tbl = new MoveTable(moves);
     cardsToId = new Map();
     for (const m of tbl.moves) if (m.id !== kPASS) cardsToId.set(m.cards.join(','), m.id);
     if (onProgress) onProgress(0.4);
 
+    let initialized, initializationFailed;
+    const startup = new Promise((resolve, reject) => {
+      initialized = resolve;
+      initializationFailed = reject;
+    });
+    function fail(error) {
+      ready = false;
+      initializationFailed(error);
+      for (const [, p] of pending) p.reject(error);
+      pending.clear();
+    }
     worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
+    worker.onerror = event => fail(new Error(event.message || 'The AI worker could not start'));
     worker.onmessage = (ev) => {
       const msg = ev.data;
-      if (msg.type === 'ready') { ready = true; if (onProgress) onProgress(1); return; }
+      if (msg.type === 'ready') {
+        ready = true;
+        onProgress?.(1);
+        initialized(true);
+        return;
+      }
       if (msg.type === 'snapshot') {
         pending.get(msg.reqId)?.snapshot?.(msg.info);
         return;
@@ -55,17 +74,9 @@ export function createEngine() {
         if (p) { pending.delete(msg.reqId); p.reject(new Error(msg.error)); }
         return;
       }
-      if (msg.type === 'error') {
-        console.error('worker error:', msg.error);
-        for (const [, p] of pending) p.reject(new Error(msg.error));
-        pending.clear();
-      }
+      if (msg.type === 'error') fail(new Error(msg.error));
     };
-    // Wait for the worker (model + tables loaded) to report ready.
-    await new Promise((res) => {
-      const t = setInterval(() => { if (ready) { clearInterval(t); res(); } }, 50);
-    });
-    return true;
+    return startup;
   }
 
   // The move id for a 13-count vector of cards (0 / unknown => kPASS).
