@@ -93,7 +93,9 @@ function drawHands(p) {
   $('trick-label').textContent = p.lastMove ? label(p.lastMove) : 'Open lead';
   const tableCards = p.trick ?? [];
   $('current-trick').replaceChildren(...tableCards.map(card => makeCardEl(card, true)));
-  renderDiscard(p.discard, tableCards);
+  const frame = embedded ? window.frameElement : null;
+  const discardPage = frame?.id === 'analysis-frame' ? frame.ownerDocument : document;
+  renderDiscard(p.discard, tableCards, discardPage);
   $('turn-indicator').textContent = p.winner ? seat(p.winner) + ' won' : seat(p.who) + ' to play';
   $('turn-indicator').className = p.who === 'cpu' ? 'cpu-turn' : 'your-turn';
   const guess = p.probs && mostLikelyHand(p.probs,requestForPly(p).oppCount,counts.map(c=>c.unseen));

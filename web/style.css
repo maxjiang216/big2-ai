@@ -653,17 +653,26 @@ nav span { color: #9ca3af; }
 .replay-guess-line { margin-top: 4px; font-size: 0.9em; }
 
 /* Discard pile shared by play and analysis */
-.discard-pile {
-  padding: 8px 12px;
-  background: #1f2937;
-  border: 1px solid #374151;
-  border-radius: 8px;
-  color: #e5e7eb;
-  font-size: .85rem;
+.discard-pile {min-width:0;color:#e5e7eb;font-size:.82rem}
+.discard-heading {display:flex;justify-content:space-between;align-items:baseline;gap:6px;margin-bottom:8px}
+#discard-size {color:#cbd5e1;font-size:.74rem;white-space:nowrap}
+.discard-ranks {display:grid;grid-template-columns:repeat(auto-fit,minmax(30px,1fr));gap:6px}
+.discard-rank {display:grid;justify-items:center;gap:2px}
+.discard-card {
+  display:grid;
+  place-items:center;
+  width:24px;
+  height:30px;
+  background:#f8fafc;
+  color:#111827;
+  border:1px solid #cbd5e1;
+  border-radius:4px;
+  font-weight:700;
+  box-shadow:0 2px 3px #0005;
 }
-.discard-pile summary {cursor: pointer}
-#discard-size {float: right;color: #cbd5e1}
-#discard-ranks {margin: 8px 0 0;color: #cbd5e1}
+.discard-count {font-weight:600;font-variant-numeric:tabular-nums}
+.discard-rank.empty .discard-card {background:#334155;color:#cbd5e1;border-color:#475569;box-shadow:none}
+.discard-rank.empty .discard-count {color:#94a3b8}
 
 /* Engine controls shared by play and review */
 .engine-switch {display:inline-flex;align-items:center;gap:8px;font-weight:600;cursor:pointer}

@@ -316,6 +316,7 @@ function closeAnalysis() {
   ui('game-board').hidden = false;
   ui('history-panel').hidden = false;
   ui('close-analysis').hidden = true;
+  renderDiscard(state.discard, state.current);
 }
 
 function openAnalysis(index = 0, whole = true) {
