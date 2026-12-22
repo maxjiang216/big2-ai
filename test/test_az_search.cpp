@@ -1053,6 +1053,89 @@ void test_depth2_matches_brute_force(bool blocks) {
   assert(pruned < full && skipped < pruned);
 }
 
+// When the budget runs out with moves still paused, the policy's top share must still be
+// the finished move a match plays (audit 2, finding 3: paused modes outranked it).
+void test_depth2_paused_never_outranks_leader() {
+  std::mt19937 rng(21);
+  int tested = 0;
+  for (int i = 0; i < 1500; ++i) {
+    const SearchState root = random_position(rng);
+    if (compute_legal_moves(root.our_hand, Move(root.last_move)).size() < 2 ||
+        az_definitive_move(root, true)) continue;
+    HashEval ev;
+    SearchConfig cfg{1.5f, 200, 0, true};
+    cfg.depth2 = cfg.blocks = cfg.broad = true;
+    Search s(root, {}, cfg);
+    s.run(ev);
+    for (float tau : {0.0f, 0.015f}) {
+      long top = 0, mine = 0;
+      for (auto [m, n] : s.root_visits(tau)) { top = std::max(top, n); if (m == s.best_move()) mine = n; }
+      assert(mine == top);
+    }
+    ++tested;
+  }
+  assert(tested > 500);
+}
+
+// Frontier allocation: stays in budget, keeps values exact expectimax backups, and reaches
+// deeper than the replies to root moves; it also survives a re-root.
+void test_depth2_frontier(float mid_err) {
+  std::mt19937 rng(33);
+  int tested = 0, deep = 0;
+  for (int i = 0; i < 200; ++i) {
+    const SearchState root = random_position(rng);
+    if (compute_legal_moves(root.our_hand, Move(root.last_move)).size() < 2 ||
+        az_definitive_move(root, true)) continue;
+    HashEval ev;
+    SearchConfig cfg{1.5f, 400, 0, true};
+    cfg.depth2 = cfg.blocks = cfg.broad = true;
+    cfg.frontier = 1;
+    cfg.mid_err = mid_err;
+    Search s(root, {}, cfg);
+    s.run(ev);
+    if (s.phase1_looks() >= 0 && s.phase1_looks() < 400) assert(ev.calls <= 400 + 32);  // a paused move waking may run over
+    long top = 0, mine = 0;
+    for (auto [m, n] : s.root_visits()) { top = std::max(top, n); if (m == s.best_move()) mine = n; }
+    assert(mine == top);
+    std::function<int(const Node *)> depth = [&](const Node *n) {
+      int d = 0;
+      for (const Edge &e : n->edges) if (e.child && e.child->expanded) d = std::max(d, 1 + depth(e.child));
+      return d;
+    };
+    deep += depth(s.root_node()) >= 4;
+    ++tested;
+  }
+  assert(tested > 50 && deep > tested / 4);
+}
+
+// stop_k: stops early on some positions, and then the leader is far ahead of the rest.
+void test_depth2_stop_k() {
+  std::mt19937 rng(44);
+  int tested = 0, early = 0;
+  for (int i = 0; i < 200; ++i) {
+    const SearchState root = random_position(rng);
+    if (compute_legal_moves(root.our_hand, Move(root.last_move)).size() < 2 ||
+        az_definitive_move(root, true)) continue;
+    HashEval ev;
+    SearchConfig cfg{1.5f, 800, 0, true};
+    cfg.depth2 = cfg.blocks = cfg.broad = true;
+    cfg.stop_k = 1.5f;
+    Search s(root, {}, cfg);
+    s.run(ev);
+    ++tested;
+    if (s.looks() < 800 && s.phase1_looks() >= 0 && s.phase1_looks() < 800) {
+      ++early;
+      const Edge *lead = nullptr;
+      for (const Edge &e : s.root_node()->edges) if (e.move_id == s.best_move()) lead = &e;
+      assert(lead && s.is_finished(*lead));
+      for (const Edge &e : s.root_node()->edges)
+        if (&e != lead && e.child && e.child->expanded && s.is_finished(e))
+          assert(e.child->value < lead->child->value);
+    }
+  }
+  assert(tested > 50 && early > 0);
+}
+
 // The second phase fills the budget exactly, and the tree survives a real move.
 void test_depth2_budget_and_reuse(bool blocks, bool broad = false) {
   std::mt19937 rng(9);
@@ -1069,6 +1152,11 @@ void test_depth2_budget_and_reuse(bool blocks, bool broad = false) {
     Search s(root, {}, cfg);
     s.run(ev);
     assert(s.looks() >= ev.calls);
+    {  // the policy's top share is the move a match plays (paused moves capped)
+      long top = 0, mine = 0;
+      for (auto [m, n] : s.root_visits()) { top = std::max(top, n); if (m == s.best_move()) mine = n; }
+      assert(mine == top);
+    }
     if (s.phase1_looks() >= 0 && s.phase1_looks() < 400)
       assert(ev.calls <= 400 + (broad ? 60 : 0));  // the last group may run over
     const int mv = s.best_move();
@@ -1246,6 +1334,10 @@ void run_az_search_tests() {
     test_depth2_budget_and_reuse(blocks);
   }
   test_depth2_budget_and_reuse(true, true);
+  test_depth2_paused_never_outranks_leader();
+  test_depth2_frontier(1.0f);
+  test_depth2_frontier(2.0f);
+  test_depth2_stop_k();
   test_group_requests(false);
   test_group_requests(true);
   test_line_cut();

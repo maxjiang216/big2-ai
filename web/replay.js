@@ -114,6 +114,7 @@ export function createReplay({ Big2, makeCardEl, saveVerdict = null }) {
   // Review mode (review.js): { at, why, label, onNext }. The position is judged
   // blind: no estimates, no opponent's hand and no later moves until a verdict.
   let review = null;
+  let title = null;       // set for a simulated hand (both seats CPU)
   let beliefJob = null;   // pending Big2.beliefs() for the hand-guess view
 
   const name = (id) => moveLabel(Big2.move(id));
@@ -145,9 +146,9 @@ export function createReplay({ Big2, makeCardEl, saveVerdict = null }) {
     render();
   }
   const blind = () => review !== null && !plies[review.at].verdict;
-  function open(newPlies, gameResult, reviewing = null) {
+  function open(newPlies, gameResult, reviewing = null, heading = null) {
     if (!newPlies.length) return;
-    plies = newPlies; result = gameResult; review = reviewing;
+    plies = newPlies; result = gameResult; review = reviewing; title = heading;
     for (const p of plies) {
       // All analyses of this position; the in-game one (CPU turns) comes first.
       if (!p.analyses) p.analyses = p.info ? [{ label: 'In game', info: p.info }] : [];
@@ -329,6 +330,7 @@ export function createReplay({ Big2, makeCardEl, saveVerdict = null }) {
     });
     return h('div', 'replay-side',
       h('div', 'replay-label', blind() ? 'Moves so far'
+        : title ? 'Moves, with each mover’s chance of winning this hand'
         : 'Moves, with the CPU’s chance of winning this hand'), list);
   }
 
@@ -461,7 +463,8 @@ export function createReplay({ Big2, makeCardEl, saveVerdict = null }) {
   function thinkingView(ply) {
     const cpu = ply.who === 'cpu';
     const box = h('section', 'replay-thinking',
-      h('h2', '', cpu ? 'What the CPU was thinking' : `You played ${name(ply.moveId)}`));
+      h('h2', '', cpu ? 'What the CPU was thinking'
+        : title ? 'What the CPU was thinking in your seat' : `You played ${name(ply.moveId)}`));
 
     const entry = ply.analyses[ply.shown];
     if (ply.analyses.length > 1) {
@@ -533,7 +536,7 @@ export function createReplay({ Big2, makeCardEl, saveVerdict = null }) {
 
     root.replaceChildren(
       h('header', 'replay-head',
-        h('h1', '', review ? review.label : 'Replay'),
+        h('h1', '', review ? review.label : title ?? 'Replay'),
         h('span', 'replay-muted', blind() ? 'Both sides are the CPU here; “You” is the other seat.' : outcome),
         h('div', 'replay-nav',
           button('← Back', 'btn btn-gray', () => go(at - 1), at === 0 || blind()),

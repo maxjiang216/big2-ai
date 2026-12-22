@@ -1,6 +1,7 @@
 // Parity dump for the depth-2 search (C++ side of the web/mcts.js parity check).
 //
-//   make az_d2_parity && ./bin/az_d2_parity [positions=500] [seed=1] [sims=200] [trace=-1] [ucb_c=0] > d2.jsonl
+//   make az_d2_parity && ./bin/az_d2_parity [positions=500] [seed=1] [sims=200] [trace=-1] [ucb_c=0]
+//       [frontier=0] [fr_sd=1] [stop_k=0] > d2.jsonl
 //   node web/test_d2_parity.mjs "$PWD/web" d2.jsonl
 //
 // Random positions (leads and answers to a single), searched with depth2 + blocks +
@@ -89,6 +90,9 @@ int main(int argc, char **argv) {
     SearchConfig cfg{1.5f, sims, 0, false};
     cfg.depth2 = cfg.blocks = cfg.broad = true;
     cfg.ucb_c = ucb;
+    if (argc > 6) cfg.frontier = std::atoi(argv[6]);
+    if (argc > 7) cfg.fr_sd = (float)std::atof(argv[7]);
+    if (argc > 8) cfg.stop_k = (float)std::atof(argv[8]);
     Search s(root, {}, cfg);
     // run() without its finalize(&ev): the web has no NN-valued forced extension.
     for (int n = 0; s.wants_more(n);) {

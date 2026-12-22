@@ -1,9 +1,9 @@
 # Big 2 — play the AI (web)
 
 A static browser game where you play Big 2 against the **AlphaZero-style neural-net
-player**: the `az_seq` history transformer, gen-20 champion of the December 2026
+player**: the `az_seq` history transformer, gen-33 champion of the December 2026
 self-play climb (`models/climb2_seq_champ.pt`), with the depth-2 search (every
-move against every likely reply, then more looks for the close moves; up to 1000
+move against every likely reply, then looks where they can most change the move, stopping early once the leader is safe; up to 1000
 looks or 2.5 s per move). Inference runs entirely in your browser via **ONNX
 Runtime Web** inside a **Web Worker**; no backend.
 
@@ -24,6 +24,7 @@ web/
   mcts.js           # plain-tree MCTS — port of src/players/az_search/az_search.cpp
   opp1.js           # exact opp-1-card endgame solver — port of src/core/opp1_solver
   replay.js         # post-game replay: both hands open, what the CPU's search was thinking
+  simulate.js       # after each hand, the CPU plays the same deal from both seats (card luck vs play)
   worker.js         # Web Worker: ONNX Runtime Web (WASM) + MCTS, runs the net per leaf
   model.onnx        # az_seq champion exported to ONNX (nn/export_az_seq_onnx.py)
   az_moves.json     # per-move static table (bin/az_moves_gen) — C++ single source of truth

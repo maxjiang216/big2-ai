@@ -37,6 +37,7 @@
 #include <optional>
 #include <random>
 #include <utility>
+#include <unordered_map>
 #include <vector>
 
 namespace az_search {
@@ -147,6 +148,20 @@ struct SearchConfig {
   int endgame_nodes = 200000;
   bool endgame_opp1 = true;  // false: no opp1 solver; one-card positions ask the net too
   int reply_group = 8;  // broad: most replies asked for together below the first phase
+  // broad: second phase asks, anywhere below the root, the position with the largest
+  // relevance x reach x leaf error. relevance of a root move = chance it ends above the
+  // leader (normal, gap over the combined room to move of both, Search::uncertainty);
+  // at our deeper choices the same chance against our best move there. reach = product
+  // of the opponent's reply chances. leaf error = sqrt(v(1 - v)), times mid_err where a
+  // trick is still open (someone must follow), since the net is less sure there. A
+  // paused root move takes part too. Overrides flip_spread and ucb_c. 0: off.
+  int frontier = 0;  // 1: stop when nothing is worth asking; 2: then use the plain broad path; 3: as 2, paused moves left out
+  // depth2 second phase: stop once the leader's value - stop_k * its room to move (sd of
+  // Search::uncertainty) beats every other finished move's value + stop_k * its room and
+  // every paused move's best case. Checked every 16 looks. 0: off (use the whole budget).
+  float stop_k = 0.0f;
+  float mid_err = 1.0f;
+  float fr_sd = 1.0f;  // frontier: scale on room to move in the overtake chances (trace: drift ~0.3 sd)
   // Proven wins (prove_forced_win) at every node of ours: how many moves the
   // opponent could answer a proven line may contain. 0: only unbeatable moves.
   int proof_beatable = 1;
@@ -197,9 +212,18 @@ struct Node {
   bool terminal = false;
   bool no_replies = false;   // blocks: opponent node whose `replies` were not kept
   bool opened = false;       // broad: our moves here were asked for together
+  bool open_done = false;    // frontier: ... and every one of them has its answer
+  // Values worked out from the edges and what hangs below, kept until either changes
+  // (Search::changed). Bit 0: Search::reply_bound, bit 1: Search::uncertainty.
+  mutable std::uint8_t known = 0;
+  mutable int bound_next = -1;
+  mutable float bound_best = 0.0f, spread_lin = 0.0f, spread_sd = 0.0f;
   int forced_win_move = -1;  // player node we can win from outright (incl. DS8)
   float nn_value = 0.5f;     // leaf estimate, P(root wins)
   float value = 0.5f;        // backed-up expectimax value
+  // frontier cache (Search::front_eval), valid while fr_epoch == the search's.
+  int fr_epoch = -1, fr_next = -1;
+  double fr_score = 0.0, fr_sd = 0.0;
   long N = 0;                // visit count
   std::vector<Edge> edges;
   std::vector<EdgeGroup> groups;  // hierarchical selection over `edges`
@@ -302,6 +326,26 @@ public:
   // child is visited). Returns the forced-win one-hot when one exists.
   std::vector<std::pair<int, long>> root_prior() const;
   bool root_terminal() const { return root_->terminal; }
+  // depth2 trace: where the root choice stands right now. leader: best_move();
+  // v_second: best other finished move (-1: none); max_bound: best case of any
+  // unfinished root move (2: one not even looked at yet; -1: none); live: unfinished
+  // moves whose best case still beats the leader. phase2: the first phase is over.
+  struct RootSnap {
+    int leader = -1, n_fin = 0, live = 0;
+    float v_lead = -1.0f, v_second = -1.0f, max_bound = -1.0f;
+    bool phase2 = false;
+    float u_lead = -1.0f, s_lead = -1.0f;
+    // The best other finished moves by value: move id (-1: none), value, both spreads.
+    int o_move[4] = {-1, -1, -1, -1};
+    float o_v[4] = {-1, -1, -1, -1}, o_u[4] = {-1, -1, -1, -1}, o_s[4] = {-1, -1, -1, -1};
+  };
+  RootSnap root_snap() const;
+  // Room to move: a position the net values at v may be off by sqrt(v(1-v)), a finished
+  // game by 0. An opponent node combines its replies by chance, one of ours is its best
+  // looked-at answer; the same at every depth. lin adds the errors up (all move together),
+  // sd assumes they are independent: sqrt(sum of (chance x error)^2).
+  struct Spread { float lin, sd; };
+  Spread uncertainty(const Node *n) const;
 
   // Introspection (tests).
   std::size_t num_nodes() const { return live_nodes_; }
@@ -333,6 +377,9 @@ private:
   void recompute_value(Node *n);
   struct Bound { float best_case; int next_reply; };  // next_reply -1: all checked
   Bound reply_bound(const Node *n) const;
+  // Every change to n's edges, or to a child's value or expansion, ends up here: what is
+  // kept in the node (frontier score, reply_bound, uncertainty) is no longer right.
+  static void changed(Node *n) { n->fr_epoch = -1; n->known = 0; }
   // Replies from this index on (sorted by probability) are too unlikely to look at.
   int skipped_from(const Node *n) const;
   EvalFeatures features(const Node *n, std::vector<int> path) const;
@@ -355,6 +402,12 @@ private:
   // `bar`, if given, gets the value of the best finished move (-1: none yet).
   Edge *next_unchecked(int &reply, float *bar = nullptr);
   Edge *select_contender();
+  bool confident() const;  // stop_k: the leader is safe
+  // cfg.frontier: score each subtree's best position to ask (see SearchConfig::frontier).
+  struct Front { double score = 0.0, sd = 0.0; Edge *next = nullptr; };
+  Front front_eval(Node *n);
+  double leaf_err(float v, bool mid) const;
+  bool ask_frontier(std::vector<EvalFeatures> &out);  // false: nothing worth asking
   // Helpers of select_looks(). ask() adds a child of path_.back() to the batch unless
   // the game is over there; step_into() makes that child the end of the path.
   void ask(Edge &e, std::vector<EvalFeatures> &out);
@@ -382,6 +435,8 @@ private:
   std::vector<int> contender_looks_;             // per root edge: second-phase looks
   int stage_ = 0;                                // line_cut: 0, 1, 2 for 4x, 2x, 1x
   bool settled_ = false;                         // line_cut: no line left to look at
+  int stop_checked_ = 0;                         // stop_k: looks at the last check
+  int fr_epoch_ = 0;                             // frontier: cache stamp, see Node::fr_epoch
   std::vector<int> history_;                     // game start -> root (prefix)
   std::vector<int> path_tokens_;                 // root -> current leaf tokens
   int looks_ = 0;                                // selections since advance_root
