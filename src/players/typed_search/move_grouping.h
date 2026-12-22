@@ -31,7 +31,7 @@ struct MoveGroup {
 std::vector<MoveGroup> group_opp_moves(const std::array<int, 13> &our_hand,
                                         const std::vector<int> &opp_moves,
                                         const std::vector<float> &opp_probs,
-                                        int opp_size = 0);
+                                        int opp_size = 0, bool split_sizes = false);
 
 // _into variant: writes into a caller-provided output vector. Callers in the
 // search hot path use this with a thread-local scratch buffer to avoid the
@@ -39,7 +39,8 @@ std::vector<MoveGroup> group_opp_moves(const std::array<int, 13> &our_hand,
 void group_opp_moves_into(const std::array<int, 13> &our_hand,
                           const std::vector<int> &opp_moves,
                           const std::vector<float> &opp_probs,
-                          std::vector<MoveGroup> &out, int opp_size = 0);
+                          std::vector<MoveGroup> &out, int opp_size = 0,
+                          bool split_sizes = false);
 
 }  // namespace typed_search
 

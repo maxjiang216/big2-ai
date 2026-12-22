@@ -28,6 +28,12 @@
 // without a series table it is the legacy 1/0 game win/loss. At real decisions
 // the move played is sampled proportional to the root visit counts.
 //
+// --opp-model FROZEN: exploiter training. The --model net (the learner) plays FROZEN, which
+// moves as in matches (best move, plain search with --opp-sims looks, no sampling). Seats
+// alternate by game. Only rows the learner owns are written: its own decisions (policy, value)
+// and what it sees of the frozen side's moves (behavior, q_a). So its value answers "how do I
+// do against this opponent" and its behavior head models this opponent only.
+//
 // Output: three Parquet files matching the nn/dataset_seq.py schemas
 // (az_player_genN.parquet, az_opp_genN.parquet, az_games_genN.parquet). The
 // games file holds each game's full move-id sequence (the transformer tokens);
@@ -87,6 +93,7 @@ static float g_play_tau = 0.0f;
 // One CSV row whenever the leader or phase changes, every 16 looks, and a final 'F' row.
 static FILE *g_trace = nullptr;
 static std::mutex g_trace_mu;
+static int g_opp_sims = 0, g_opp_frontier = 0;  // --opp-model: the frozen side's search
 static float g_skip = 0.01f;
 static bool g_blocks = false;
 static int g_block_min = 1;
@@ -227,7 +234,7 @@ static void run_classic_selfplay(const std::string &policy, double param,
 // ---------------------------------------------------------------------------
 // Per-game series start-state sampler. With probability natural_frac a start
 // state is drawn from the chain's natural visit frequencies (matches the
-// deployment distribution); otherwise uniformly over reachable states (broad
+// deployment distribution); otherwise evenly over reachable states (broad
 // coverage, incl. rare late-series states). Reachable = {(0,0)} ∪ {1<=a<=49,
 // 0<=b<=49} in leader perspective (a = leader points). Inactive (always (49,49))
 // when no series table is loaded: a single game, the same as 49-49.
@@ -253,21 +260,24 @@ struct StartStateSampler {
     }
   }
 
-  // Returns leader-perspective (a, b). (49,49) when inactive.
-  std::pair<int, int> sample(std::mt19937 &rng) const {
+  // Returns leader-perspective (a, b). (49,49) when inactive. The even share goes round
+  // all scores in turn, by game number, so each gets the same number of games.
+  std::pair<int, int> sample(std::mt19937 &rng, long game, unsigned seed) const {
     if (!active) return {kSingleGamePts, kSingleGamePts};
-    std::uniform_real_distribution<float> u01(0.0f, 1.0f);
-    if (nat_total > 0.0 && u01(rng) < natural_frac) {
+    const double even = 1.0 - (double)natural_frac;
+    const long turn = (long)std::floor(game * even);
+    if (nat_total > 0.0 && (long)std::floor((game + 1) * even) == turn) {
       double r = std::uniform_real_distribution<double>(0.0, nat_total)(rng);
       auto it = std::lower_bound(nat_cdf.begin(), nat_cdf.end(), r);
       std::size_t idx = std::min<std::size_t>(it - nat_cdf.begin(), states.size() - 1);
       return states[idx];
     }
-    std::size_t idx =
-        std::uniform_int_distribution<std::size_t>(0, states.size() - 1)(rng);
-    return states[idx];
+    return states[((std::size_t)turn * 1009 + seed) % states.size()];  // 1009: no common factor
   }
 };
+
+// --opp-model: the seat the learner has in a game. Seat 0 opens, so it alternates.
+static int learner_seat(int game_id) { return game_id & 1; }
 
 struct Slot {
   int game_id = -1;
@@ -297,6 +307,7 @@ struct Slot {
 // that slot's KV prefix before evaluating (no cross-thread history reads).
 struct EvalReq {
   int slot;
+  bool frozen;  // for the --opp-model net
   std::vector<EvalFeatures> feats;
   bool refresh_prefix = false;
   std::vector<int> prefix_snapshot;
@@ -309,7 +320,8 @@ static az_prof::Counter c_loop("TOTAL self-play loop"), c_idle("inference thread
 
 static int g_hold = 32;  // --hold: new decisions the GPU thread gathers before serving them
 
-static void run_search_selfplay(NNEvaluator &nn, int total_games, int slots_n,
+static void run_search_selfplay(NNEvaluator &nn, NNEvaluator *frozen_nn,  // null: self-play
+                                int total_games, int slots_n,
                                 int sims, unsigned seed,
                                 const SeriesTable *series, float natural_frac,
                                 bool no_explore, int batch_rows,
@@ -351,6 +363,10 @@ static void run_search_selfplay(NNEvaluator &nn, int total_games, int slots_n,
   std::mutex rmtx;  // worker wakeup
   std::condition_variable rcv;
 
+  auto is_frozen = [&](const Slot &s) {
+    return frozen_nn && s.mover != learner_seat(s.game_id);
+  };
+
   auto worker_fn = [&](int wid, int rb, int re) {
     std::vector<PlayerSample> &lps = wps[wid];
     std::vector<OppSample> &los = wos[wid];
@@ -365,7 +381,7 @@ static void run_search_selfplay(NNEvaluator &nn, int total_games, int slots_n,
       s.game.shuffle_deal(s.rng);
       // Sample the series start state. Leader (a points) is seat 0 for any
       // state != (0,0); at (0,0) the 3-of-spades rule picks the opener.
-      auto [a, b] = sampler.sample(s.rng);
+      auto [a, b] = sampler.sample(s.rng, gid, seed);
       if (a == 0 && b == 0) {
         s.game.set_first_player(sample_first_player_3s(
             s.game.player_hand(0), s.game.player_hand(1), s.rng));
@@ -389,7 +405,7 @@ static void run_search_selfplay(NNEvaluator &nn, int total_games, int slots_n,
     };
 
     auto setup_decision = [&](Slot &s) -> bool {
-      auto legal = advance_to_decision(s.game, s.game_id, s.turn, s.history, lps, los);
+      auto legal = advance_to_decision(s.game, s.game_id, s.turn, s.history, lps, los, series != nullptr);
       if (legal.empty()) return false;
       s.mover = s.game.current_player();
       SearchState st = mover_state(s.game, s.mover, s.pts);
@@ -413,6 +429,11 @@ static void run_search_selfplay(NNEvaluator &nn, int total_games, int slots_n,
         sc.stop_k = g_stop_k;
         sc.fr_sd = g_fr_sd;
         sc.skip_moves = g_skip_moves;
+        if (is_frozen(s)) {
+          sc.sims = g_opp_sims;
+          sc.training = false;
+          sc.frontier = g_opp_frontier;
+        }
         tr = std::make_unique<Search>(st, s.history, sc);
       } else {
         tr->advance_root(st, s.history);
@@ -461,7 +482,9 @@ static void run_search_selfplay(NNEvaluator &nn, int total_games, int slots_n,
       // --no-explore: argmax (most-visited) move; hidden info + deal RNG already
       // spread the state distribution, so skip the visit-proportional sampling.
       int m;
-      if (no_explore) {
+      if (is_frozen(s)) {
+        m = tr.best_move();
+      } else if (no_explore) {
         m = dist->empty() ? kPASS : dist->front().first;
         long bestn = -1;
         for (auto &[mv, n] : *dist) if (n > bestn) { bestn = n; m = mv; }
@@ -472,7 +495,7 @@ static void run_search_selfplay(NNEvaluator &nn, int total_games, int slots_n,
         m = sample_from_visits(*dist, s.rng);
       }
       const az_search::Node *root = tr.root_node();
-      if (stats && !root->terminal && root->forced_win_move == -1) {
+      if (stats && !is_frozen(s) && !root->terminal && root->forced_win_move == -1) {
         for (const auto &e : root->edges) {
           const bool seen = e.child && e.child->N > 0;
           wst[wid].push_back({s.game_id, (int)s.history.size(), s.mover,
@@ -515,6 +538,7 @@ static void run_search_selfplay(NNEvaluator &nn, int total_games, int slots_n,
         std::lock_guard<std::mutex> lk(mtx);
         EvalReq r;
         r.slot = slot_idx;
+        r.frozen = is_frozen(s);
         r.feats = std::move(s.pending);
         if (s.prefix_dirty) {
           r.refresh_prefix = true;
@@ -589,8 +613,10 @@ static void run_search_selfplay(NNEvaluator &nn, int total_games, int slots_n,
   };
 
   auto infer_fn = [&]() {
-    std::vector<EvalFeatures> feats; std::vector<int> fslot;
-    std::vector<int> rslot; std::vector<std::vector<int>> rhist;
+    struct Rows {
+      std::vector<EvalFeatures> feats; std::vector<int> fslot;
+      std::vector<int> rslot; std::vector<std::vector<int>> rhist;
+    } rows[2];  // [1]: for the --opp-model net
     // New decisions need two net calls of their own (history, then root), whatever the
     // number of games in them: at one or two per batch those took a third of the time. So
     // they wait here until there are enough, or for a few batches, while the others go on.
@@ -622,16 +648,21 @@ static void run_search_selfplay(NNEvaluator &nn, int total_games, int slots_n,
         fresh_age = 0;
       }
       for (auto &r : now) {
+        Rows &to = rows[r.frozen];
         if (r.refresh_prefix) {
-          rslot.push_back(r.slot);
-          rhist.push_back(std::move(r.prefix_snapshot));
+          to.rslot.push_back(r.slot);
+          to.rhist.push_back(std::move(r.prefix_snapshot));
         }
         for (auto &f : r.feats) {
-          feats.push_back(std::move(f));
-          fslot.push_back(r.slot);
+          to.feats.push_back(std::move(f));
+          to.fslot.push_back(r.slot);
         }
       }
       now.clear();
+      for (int side = 0; side < 2; ++side) {
+      auto &[feats, fslot, rslot, rhist] = rows[side];
+      if (feats.empty() && rslot.empty()) continue;
+      NNEvaluator &net = side ? *frozen_nn : nn;
       az_prof::Timer t_batch(c_batch, (long)feats.size());
       std::optional<az_prof::Timer> t_small;
       if (feats.size() < 256) t_small.emplace(c_small, (long)feats.size());
@@ -640,18 +671,19 @@ static void run_search_selfplay(NNEvaluator &nn, int total_games, int slots_n,
         std::vector<const std::vector<int> *> hp;
         hp.reserve(rhist.size());
         for (auto &h : rhist) hp.push_back(&h);
-        nn.set_prefixes(rslot, hp);
+        net.set_prefixes(rslot, hp);
       }
       if (!feats.empty()) {
         std::vector<NetEval *> to(fslot.size());
         for (std::size_t i = 0; i < fslot.size(); ++i)  // a slot's rows are adjacent
           to[i] = i && fslot[i] == fslot[i - 1] ? to[i - 1] + 1 : slots[fslot[i]].neval.data();
-        nn.eval_into(fslot, feats, to);
+        net.eval_into(fslot, feats, to);
         for (std::size_t i = 0; i < fslot.size(); ++i)
           if (i == 0 || fslot[i] != fslot[i - 1])
             slots[fslot[i]].result_ready.store(true, std::memory_order_release);
       }
       feats.clear(); fslot.clear(); rslot.clear(); rhist.clear();
+      }
       { std::lock_guard<std::mutex> lk(rmtx); }  // serialize with worker waits
       rcv.notify_all();
     }
@@ -667,6 +699,16 @@ static void run_search_selfplay(NNEvaluator &nn, int total_games, int slots_n,
   t_loop.stop();
 
   for (int w = 0; w < n_threads; ++w) {
+    if (frozen_nn) {
+      // Only now: live games hold indexes into these vectors (p_from, o_from), so dropping
+      // rows any earlier shifts them and leaves other games' rows without their result.
+      auto &p = wps[w];
+      auto &o = wos[w];
+      p.erase(std::remove_if(p.begin(), p.end(), [](const PlayerSample &x) {
+        return x.mover != learner_seat(x.game_id); }), p.end());
+      o.erase(std::remove_if(o.begin(), o.end(), [](const OppSample &x) {
+        return x.observer != learner_seat(x.game_id); }), o.end());
+    }
     ps.insert(ps.end(), wps[w].begin(), wps[w].end());
     os.insert(os.end(), wos[w].begin(), wos[w].end());
     gs.insert(gs.end(), wgs[w].begin(), wgs[w].end());
@@ -791,10 +833,28 @@ int main(int argc, char **argv) {
     if (g_blocks && !nn.has_blocks())
       std::printf("[az_selfplay] net has no forward_group: one row per reply "
                   "(scripts/reexport_seq.py adds it)\n");
-    run_search_selfplay(nn, games, slots, sims, seed, series, natural_frac,
+    std::unique_ptr<NNEvaluator> frozen;
+    if (const std::string om = arg(argc, argv, "--opp-model", ""); !om.empty()) {
+      frozen = std::make_unique<NNEvaluator>(om, device, /*max_slots=*/slots, use_kv_cache);
+      g_opp_sims = std::atoi(arg(argc, argv, "--opp-sims", std::to_string(sims).c_str()));
+      g_opp_frontier = std::atoi(arg(argc, argv, "--opp-frontier", "0"));
+      std::printf("[az_selfplay] exploiter: against %s, %d looks\n", om.c_str(), g_opp_sims);
+    }
+    run_search_selfplay(nn, frozen.get(), games, slots, sims, seed, series, natural_frac,
                         no_explore, batch_target, stats_out.empty() ? nullptr : &stats, ps, os, gs);
   }
 
+  if (*arg(argc, argv, "--opp-model", "")) {
+    long won[2] = {0, 0}, n[2] = {0, 0};
+    for (const auto &g : gs) {
+      const int me = learner_seat(g.game_id), second = me != g.first_player;
+      ++n[second];
+      won[second] += g.winner == me;
+    }
+    std::printf("[az_selfplay] learner won %.4f of games (opening %.4f, second %.4f)\n",
+                (double)(won[0] + won[1]) / std::max(1L, n[0] + n[1]),
+                (double)won[0] / std::max(1L, n[0]), (double)won[1] / std::max(1L, n[1]));
+  }
   std::printf("[az_selfplay] samples: player=%zu opp=%zu games=%zu -> %s, %s, %s\n",
               ps.size(), os.size(), gs.size(), player_out.c_str(), opp_out.c_str(),
               games_out.c_str());

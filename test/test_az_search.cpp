@@ -733,6 +733,52 @@ void test_opp1_series_pin() {
   assert(!m2);
 }
 
+// A table that rises with our points and falls with theirs.
+SeriesTable monotone_table() {
+  SeriesTable t;
+  for (int a = 0; a < kSeriesTarget; ++a)
+    for (int b = 0; b < kSeriesTarget; ++b)
+      t.v[a][b] = 0.05f + 0.9f * (float)(a + 60) / (float)(a + b + 115);
+  t.loaded = true;
+  return t;
+}
+
+// Series: a search may stop at a proven win only if it wins by the most possible.
+void test_series_proven_win_is_the_best_win() {
+  const SeriesTable t = monotone_table();
+  std::mt19937 rng(5);
+  int stopped = 0, held_back = 0;
+  for (int i = 0; i < 6000; ++i) {
+    std::vector<int> deck;
+    for (int r = 0; r < 13; ++r)
+      for (int k = 0; k < max_cards_in_deck_for_rank(r); ++k) deck.push_back(r);
+    std::shuffle(deck.begin(), deck.end(), rng);
+    SearchState s{};
+    const int ours = 2 + i % 7, opp = 2 + (i / 7) % 8;
+    for (int k = 0; k < ours; ++k) ++s.our_hand[deck[k]];
+    for (int k = ours; k < (int)deck.size() - opp - i % 12; ++k) ++s.discard[deck[k]];
+    s.opp_size = opp, s.last_move = kPASS, s.side = kUs;
+    s.my_pts = 20, s.opp_pts = 25;
+    SearchConfig single{1.5f, 16}, series{1.5f, 16};
+    single.depth2 = series.depth2 = true;
+    series.series = &t;
+    Search a(s, {}, single), b(s, {}, series);
+    a.finalize(nullptr);
+    b.finalize(nullptr);
+    const float most = series_value_after_win(t, 20, 25, opp);
+    if (b.root_node()->forced_win_move != -1) {
+      ++stopped;
+      assert(b.root_value() == most);
+      assert(a.root_node()->forced_win_move != -1);
+    } else if (a.root_node()->forced_win_move != -1) {
+      ++held_back;
+    }
+    const auto d = az_definitive_move(s, true, /*series=*/true);
+    if (d) assert(b.root_node()->forced_win_move != -1);
+  }
+  assert(stopped > 100 && held_back > 20);
+}
+
 // Answers opponent nodes with fixed logits and per-move values.
 struct OppEval : Evaluator {
   NetEval e;
@@ -1365,6 +1411,7 @@ void run_az_search_tests() {
   test_series_values();
   test_single_game_is_49_49();
   test_opp1_series_pin();
+  test_series_proven_win_is_the_best_win();
   test_terminal_bomb_is_its_own_edge();
   test_opp_winning_reply_is_a_loss_before_any_visit();
   test_shared_slot_counts_once();

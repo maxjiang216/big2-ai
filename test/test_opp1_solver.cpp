@@ -231,9 +231,93 @@ void test_response_matches_bruteforce() {
   }
 }
 
+// Series scores: we lead, their card is unknown. Neither the no-straight rule nor the
+// solver may be worse than the best line, found by trying them all.
+struct SeriesBrute {
+  const SeriesTable &t;
+  opp1::Belief b;
+  int mp, op;
+  std::map<std::pair<Arr, int>, double> memo;
+  static int size(const Arr &h) { int s = 0; for (int x : h) s += x; return s; }
+  // Value of playing m, with their card known to be at most rank `top`; `rest`: the value after.
+  double step(const Arr &h, int top, int m, double rest) const {
+    const int left = size(h) - MOVE_TO_CARDS[m][13], s = next_top(13, m);
+    double v = 0;
+    for (int r = 0; r <= top; ++r) {
+      if (left == 0) v += b[r] * series_value_after_win(t, mp, op, 1);
+      else if (s < r) v += b[r] * (1.0 - series_value_after_win(t, op, mp, left));
+    }
+    return left == 0 ? v : v + rest;
+  }
+  static int next_top(int top, int m) {
+    if (MOVE_TO_CARDS[m][13] != 1) return top;
+    for (int r = 0; r < 13; ++r) if (MOVE_TO_CARDS[m][r]) return std::min(top, r);
+    return top;
+  }
+  static Arr play(Arr h, int m) { for (int r = 0; r < 13; ++r) h[r] -= MOVE_TO_CARDS[m][r]; return h; }
+  double best(const Arr &h, int top) {
+    if (size(h) == 0) return 0;
+    auto it = memo.find({h, top});
+    if (it != memo.end()) return it->second;
+    double v = -1;
+    for (int m : compute_legal_moves(h, Move(0)))
+      if (m != 0) v = std::max(v, step(h, top, m, best(play(h, m), next_top(top, m))));
+    return memo[{h, top}] = v;
+  }
+};
+
+void test_series_lines_are_best() {
+  SeriesTable t;
+  for (int a = 0; a < kSeriesTarget; ++a)
+    for (int b = 0; b < kSeriesTarget; ++b)
+      t.v[a][b] = 0.05f + 0.9f * (float)(a + 60) / (float)(a + b + 115);
+  t.loaded = true;
+  std::mt19937 rng(11);
+  const int scores[][2] = {{0, 0}, {20, 20}, {40, 40}, {45, 5}, {5, 45}, {41, 44}, {49, 49}};
+  int straights = 0;
+  for (int i = 0; i < 4000; ++i) {
+    std::vector<int> deck;
+    for (int r = 0; r < 13; ++r)
+      for (int k = 0; k < max_cards_in_deck_for_rank(r); ++k) deck.push_back(r);
+    std::shuffle(deck.begin(), deck.end(), rng);
+    Arr h{};
+    for (int k = 0; k < 3 + i % 8; ++k) ++h[deck[k]];
+    SeriesBrute x{t, {}, scores[i % 7][0], scores[i % 7][1], {}};
+    double sum = 0;
+    for (int r = 0; r < 13; ++r) sum += x.b[r] = max_cards_in_deck_for_rank(r) - h[r];
+    for (double &p : x.b) p /= sum;
+    const bool st = hand_has_straight_lead(h);
+    straights += st;
+    const auto line = opp1::solve_lead(h, x.b, t, x.mp, x.op).moves;
+    double v = 0;
+    std::size_t k = 0;
+    int top = 12;
+    for (Arr g = h; SeriesBrute::size(g) > 0;) {
+      const int m = st ? line[k++] : opp1_series_move(g);
+      v += x.step(g, top, m, 0);
+      top = SeriesBrute::next_top(top, m);
+      g = SeriesBrute::play(g, m);
+    }
+    assert(std::abs(v - x.best(h, 12)) < 1e-6);
+  }
+  assert(straights > 200);
+}
+
+// The game where the CPU led a single 10 from 3 8 8 9 10 10 K.
+void test_dominant_series_lead() {
+  const std::array<int, 13> hand{1, 0, 0, 0, 0, 2, 1, 2, 0, 0, 1, 0, 0};
+  opp1::Belief any;
+  any.fill(1.0);
+  const Move m(opp1::solve_dominant(hand, 0, any));
+  assert(m.combination == Move::Combination::kDouble);
+  assert(m.rank == 8 || m.rank == 10);
+}
+
 }  // namespace
 
 void run_opp1_solver_tests() {
+  test_dominant_series_lead();
+  test_series_lines_are_best();
   test_solver_matches_bruteforce();
   test_response_matches_bruteforce();
   test_outcome_model();

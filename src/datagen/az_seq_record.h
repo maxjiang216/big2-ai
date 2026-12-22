@@ -62,7 +62,7 @@ enum PosType {
 // Classify the mover's position; for non-real positions also yield the forced
 // move the mover will play. Mirrors expand_player's short-circuits.
 static PosType classify_position(const Game &game, const std::vector<int> &legal,
-                                 int &forced_move) {
+                                 int &forced_move, bool series = false) {
   const int mover = game.current_player();
   const int our_size = game.get_player_hand_size(mover);
   for (int m : legal)
@@ -85,7 +85,7 @@ static PosType classify_position(const Game &game, const std::vector<int> &legal
     }
     // opp-has-1-card series oracle: only when the hand has no straight lead
     // (mirrors az_search::opp1_move). Straight-holding hands fall to POS_REAL.
-    if (opp_size == 1 && !hand_has_straight_lead(hand)) {
+    if (!series && opp_size == 1 && !hand_has_straight_lead(hand)) {
       forced_move = opp1_series_move(hand);
       return POS_OPP1;
     }
@@ -283,11 +283,12 @@ static int backfill_values(const Game &game, int game_id, const int pts[2],
 static std::vector<int> advance_to_decision(Game &game, int game_id, int &turn,
                                             std::vector<int> &history,
                                             std::vector<PlayerSample> &ps,
-                                            std::vector<OppSample> &os) {
+                                            std::vector<OppSample> &os,
+                                            bool series = false) {
   while (!game.is_over()) {
     auto legal = game.get_legal_moves();
     int fm = -1;
-    const PosType t = classify_position(game, legal, fm);
+    const PosType t = classify_position(game, legal, fm, series);
     if (t == POS_REAL) return legal;
     const int mover = game.current_player();
     const int hidx = (int)history.size();

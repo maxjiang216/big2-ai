@@ -75,6 +75,13 @@ Solution solve_response(const std::array<int, 13> &hand, int last_move_id,
                         const Belief &b, const SeriesTable &t, int my_pts,
                         int opp_pts);
 
+// Series play, where no belief or point margin should decide: the first move of a
+// line at least as good against every card they could hold (we win, or else keep
+// fewer cards) as every other line, or -1 when there is none. `possible` is
+// indexed like a belief; only which entries are non-zero matters.
+int solve_dominant(const std::array<int, 13> &hand, int last_move_id,
+                   const Belief &possible);
+
 }  // namespace opp1
 
 #endif

@@ -35,6 +35,7 @@
 #include "move.h"
 #include "player.h"
 #include "player_factory_registry.h"
+#include "series.h"
 #include "util.h"
 
 #include <torch/cuda.h>
@@ -63,13 +64,15 @@ static bool has_flag(int argc, char **argv, const char *key) {
   return false;
 }
 
-static SearchState mover_state(const Game &game, int mover) {
+// `pts`: series points by seat; null for a side that plays every hand just to win it.
+static SearchState mover_state(const Game &game, int mover, const int *pts) {
   SearchState s;
   s.our_hand = game.player_hand(mover);
   s.opp_size = game.get_player_hand_size(1 - mover);
   s.discard = game.discard_pile();
   s.last_move = encodeMove(game.last_move());
   s.side = kUs;
+  if (pts) { s.my_pts = pts[mover]; s.opp_pts = pts[1 - mover]; }
   return s;
 }
 
@@ -129,6 +132,8 @@ struct ESlot {
   std::vector<EvalFeatures> ask;        // rows for the next flush (net of pending_seat)
   bool done = false;
   int winner = -1;
+  int pts[2] = {0, 0};                  // --series-v: points by seat, hand number
+  int hand_no = 0;
 };
 
 static az_prof::Counter c_total("TOTAL games loop"), c_advance("cpu: advance slots (all)"),
@@ -249,6 +254,19 @@ int main(int argc, char **argv) {
     std::printf("positions: %zu from %s\n", positions.size(), pf.c_str());
     deals = (int)positions.size();
   }
+  // --series-v TABLE: every "game" is a whole series to 50 points (0-0 opener by the lowest
+  // spade, then the last winner), both series of a pair on the same decks. --hand-a 1 /
+  // --hand-b 1: that side plays each hand only to win it, as a single game.
+  SeriesTable table;
+  const std::string series_v = arg(argc, argv, "--series-v", "");
+  const bool series = !series_v.empty();
+  if (series && (!load_series_table(series_v, table) || !positions.empty() || !b_is_seq)) {
+    std::fprintf(stderr, "--series-v: cannot load %s, or not with --model-b alone\n", series_v.c_str());
+    return 2;
+  }
+  const bool hand_only[2] = {!series || std::atoi(arg(argc, argv, "--hand-a", "0")) != 0,
+                             !series || std::atoi(arg(argc, argv, "--hand-b", "0")) != 0};
+  struct HandStats { std::atomic<long> n{0}, a_won{0}, a_cards{0}, b_cards{0}, big_a{0}, big_b{0}; } hands;
   const int total = positions.empty() ? 2 * deals : 2 * (int)positions.size();
   const int pool = std::min(slots_n, total);
 
@@ -293,6 +311,20 @@ int main(int argc, char **argv) {
   std::vector<std::vector<int>> played(total);  // moves per game, for --dump
   int next_game = 0;
 
+  // The next hand of a series: s.pts and the opener stand.
+  auto deal_hand = [&](ESlot &s, int opener) {
+    s.rng.seed((base_seed * 0x9E3779B9u + (unsigned)(s.gidx / 2)) ^ (0x85EBCA6Bu * (unsigned)(s.hand_no + 1)));
+    s.game = Game();
+    s.game.shuffle_deal(s.rng);
+    if (opener < 0) opener = sample_first_player_3s(s.game.player_hand(0), s.game.player_hand(1), s.rng);
+    s.game.set_first_player(opener);
+    s.tree[0].reset(); s.tree[1].reset();
+    s.history.clear();
+    s.prefix_dirty_a = s.prefix_dirty_b = true;
+    s.sims_done = 0;
+    s.searching = s.waiting = s.ending = false;
+  };
+
   auto start_game = [&](ESlot &s) -> bool {
     if (next_game >= total) return false;
     s.gidx = next_game++;
@@ -326,6 +358,7 @@ int main(int argc, char **argv) {
     s.prefix_dirty_a = s.prefix_dirty_b = true;
     s.mover = 0; s.sims_done = 0;
     s.active = true; s.searching = false; s.waiting = false; s.done = false;
+    if (series) { s.pts[0] = s.pts[1] = s.hand_no = 0; deal_hand(s, -1); }
     return true;
   };
 
@@ -373,6 +406,15 @@ int main(int argc, char **argv) {
       }
       if (s.game.is_over()) {
         s.winner = s.game.get_winner();
+        if (series) {
+          const int left = s.game.get_player_hand_size(1 - s.winner);
+          const bool a = s.winner == s.seat_a;
+          ++hands.n; hands.a_won += a;
+          (a ? hands.b_cards : hands.a_cards) += left;  // what the loser was left with
+          (a ? hands.big_b : hands.big_a) += left >= 13;
+          s.pts[s.winner] += points_for_cards(left);
+          if (s.pts[s.winner] < kSeriesTarget) { ++s.hand_no; deal_hand(s, s.winner); continue; }
+        }
         a_won[s.gidx] = (s.winner == s.seat_a) ? 1 : 0;
         played[s.gidx] = s.history;
         s.active = false;
@@ -395,21 +437,23 @@ int main(int argc, char **argv) {
       const bool useA = (mover == s.seat_a);
       const int seat_sims = useA ? sims : sims_b;
       if (!s.searching) {
-        SearchState st = mover_state(s.game, mover);
+        const SeriesTable *goal = hand_only[!useA] ? nullptr : &table;
+        SearchState st = mover_state(s.game, mover, goal ? s.pts : nullptr);
         // Match the play path's root-skip: definitive (hand-emptying / opp-1
         // tablebase / forced-win) positions are played without search.
         az_prof::Timer t_def(c_defin);
-        auto d = az_definitive_move(st, /*allow_forced_win=*/true);
+        auto d = az_definitive_move(st, /*allow_forced_win=*/true, goal != nullptr);
         t_def.stop();
         if (d) {
           commit_move(s, *d, /*from_cpu=*/false);
           continue;
         }
-        unsigned tseed = base_seed ^ (0x9E3779B9u * (unsigned)(s.gidx * 2 + mover));
+        unsigned tseed = base_seed ^ (0x9E3779B9u * (unsigned)(s.gidx * 2 + mover)) ^ (0xC2B2AE35u * (unsigned)s.hand_no);
         if (!s.tree[mover])
           s.tree[mover] = std::make_unique<Search>(
               st, s.history, [&] {
                 SearchConfig sc{1.5f, seat_sims, tseed, false};
+                sc.series = goal;
                 sc.depth2 = useA ? depth2_a : depth2_b;
                 sc.skip_replies = useA ? skip_a : skip_b;
                 sc.blocks = useA ? blocks_a : blocks_b;
@@ -630,6 +674,13 @@ int main(int argc, char **argv) {
     std::fclose(f);
   }
 
+  if (series) {
+    const long n = hands.n, w = hands.a_won, l = n - w;
+    std::printf("hands: %ld (%.2f per series), A won %.4f; cards left when losing: A %.2f, B %.2f; "
+                "13+ left: A %.3f, B %.3f of losses\n", n, (double)n / total, (double)w / n,
+                (double)hands.a_cards / std::max(1L, l), (double)hands.b_cards / std::max(1L, w),
+                (double)hands.big_a / std::max(1L, l), (double)hands.big_b / std::max(1L, w));
+  }
   long a_wins = 0;
   long a_sweep = 0, b_sweep = 0, split = 0;
   for (int d = 0; d < deals; ++d) {

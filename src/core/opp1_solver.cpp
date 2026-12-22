@@ -287,4 +287,49 @@ Solution solve_response(const std::array<int, 13> &hand, int last_move_id,
   return sol;
 }
 
+int solve_dominant(const std::array<int, 13> &hand, int last_move_id,
+                   const Belief &possible) {
+  std::vector<int> ranks;
+  for (int r = 0; r < 13; ++r)
+    if (possible[r] > 0.0) ranks.push_back(r + 3);
+  if (ranks.empty()) return -1;
+  int total = 0;
+  for (int c : hand) total += c;
+
+  std::vector<std::pair<int, std::vector<int>>> lines;  // move, cards kept per rank
+  auto add = [&](int move, const std::array<int, 13> &rem, int beaten_below,
+                 int left) {
+    for (const Plan &p : enumerate_plans(rem)) {
+      if (p.moves.empty()) continue;
+      std::vector<int> cost;
+      for (int x : ranks)
+        cost.push_back(x > beaten_below ? left : std::max(0, k_below(p, x) - 1));
+      lines.emplace_back(move >= 0 ? move : p.moves[0], std::move(cost));
+    }
+  };
+  if (last_move_id == kPASS) {
+    add(-1, hand, 99, 0);
+  } else {
+    // Passing hands them the lead and the game, so it is never better than a reply.
+    for (int id : compute_legal_moves(hand, Move(last_move_id))) {
+      if (id == kPASS) continue;
+      const auto &c = footprint(id);
+      std::array<int, 13> rem = hand;
+      for (int r = 0; r < 13; ++r) rem[r] -= c[r];
+      const int left = total - c[13];
+      if (left == 0) return id;
+      const Move m(id);
+      add(id, rem, m.combination == C::kSingle ? (int)m.rank : 99, left);
+    }
+  }
+  if (lines.empty()) return -1;
+  std::vector<int> best = lines[0].second;
+  for (const auto &l : lines)
+    for (std::size_t i = 0; i < best.size(); ++i)
+      best[i] = std::min(best[i], l.second[i]);
+  for (const auto &l : lines)
+    if (l.second == best) return l.first;
+  return -1;
+}
+
 }  // namespace opp1

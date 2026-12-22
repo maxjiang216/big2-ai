@@ -1,7 +1,7 @@
 // Parity dump for the depth-2 search (C++ side of the web/mcts.js parity check).
 //
 //   make az_d2_parity && ./bin/az_d2_parity [positions=500] [seed=1] [sims=200] [trace=-1] [ucb_c=0]
-//       [frontier=0] [fr_sd=1] [stop_k=0] > d2.jsonl
+//       [frontier=0] [fr_sd=1] [stop_k=0] [series=table.csv] > d2.jsonl
 //   node web/test_d2_parity.mjs "$PWD/web" d2.jsonl
 //
 // Random positions (leads and answers to a single), searched with depth2 + blocks +
@@ -13,6 +13,7 @@
 #include "az_search/az_search.h"
 #include "az_search/evaluator.h"
 #include "move.h"
+#include "series.h"
 #include "util.h"
 
 #include <algorithm>
@@ -80,11 +81,18 @@ int main(int argc, char **argv) {
   const int sims = argc > 3 ? std::atoi(argv[3]) : 200;
   const int trace = argc > 4 ? std::atoi(argv[4]) : -1;  // print one position's looks to stderr
   const float ucb = argc > 5 ? (float)std::atof(argv[5]) : 0.0f;  // SearchConfig::ucb_c
+  SeriesTable table;  // with one: random scores, searched as a series net does
+  if (argc > 9 && !load_series_table(argv[9], table)) { std::fprintf(stderr, "no table %s\n", argv[9]); return 1; }
   std::mt19937 rng(seed);
   for (int done = 0; done < positions;) {
-    const SearchState root = random_position(rng);
+    SearchState root = random_position(rng);
+    if (table.loaded) {
+      root.my_pts = (std::int8_t)(rng() % kSeriesTarget);
+      root.opp_pts = (std::int8_t)(rng() % kSeriesTarget);
+      if (rng() % 4 == 0) root.opp_size = 1;
+    }
     if (compute_legal_moves(root.our_hand, Move(root.last_move)).size() < 2 ||
-        az_definitive_move(root, true)) continue;
+        az_definitive_move(root, true, table.loaded)) continue;
     ++done;
     HashEval ev;
     SearchConfig cfg{1.5f, sims, 0, false};
@@ -93,6 +101,7 @@ int main(int argc, char **argv) {
     if (argc > 6) cfg.frontier = std::atoi(argv[6]);
     if (argc > 7) cfg.fr_sd = (float)std::atof(argv[7]);
     if (argc > 8) cfg.stop_k = (float)std::atof(argv[8]);
+    if (table.loaded) cfg.series = &table;
     Search s(root, {}, cfg);
     // run() without its finalize(&ev): the web has no NN-valued forced extension.
     for (int n = 0; s.wants_more(n);) {
@@ -116,6 +125,7 @@ int main(int argc, char **argv) {
     print_counts("hand", root.our_hand);
     std::printf(",");
     print_counts("discard", root.discard);
+    std::printf(",\"my\":%d,\"their\":%d", root.my_pts, root.opp_pts);
     std::printf(",\"opp\":%d,\"last\":%d,\"best\":%d,\"value\":%.7f,\"looks\":%d,\"phase1\":%d,\"edges\":[",
                 root.opp_size, root.last_move, s.best_move(), s.root_value(), s.looks(), s.phase1_looks());
     bool first = true;
