@@ -1,4 +1,4 @@
-const ranks = ['3','4','5','6','7','8','9','T','J','Q','K','A','2'];
+const ranks = ['3','4','5','6','7','8','9','0','J','Q','K','A','2'];
 
 export function moveNotation(move) {
   return move.total === 0 ? '–' :

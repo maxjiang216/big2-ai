@@ -165,5 +165,5 @@ record entry opens review at that position. **Auto-analyse finished hands**
 starts the same review automatically. Completed live hints can fill in review
 positions when they cover the actual move. **Back to game** restores the
 finished board and its series state. In the move record, repeated ranks denote
-multiple cards, T denotes ten and a dash denotes a pass. Variations have a
+multiple cards, 0 denotes ten and a dash denotes a pass. Variations have a
 branch marker and a return control.
