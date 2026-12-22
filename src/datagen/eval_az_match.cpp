@@ -176,6 +176,10 @@ int main(int argc, char **argv) {
   const float tie_a = num("--tie-margin-a", 0.0f), tie_b = num("--tie-margin-b", 0.0f);
   const float ucb_a = num("--ucb-a", 0.0f), ucb_b = num("--ucb-b", 0.0f);
   const float flip_a = num("--flip-a", 0.0f), flip_b = num("--flip-b", 0.0f);
+  const int frontier_a = (int)num("--frontier-a", 0.0f), frontier_b = (int)num("--frontier-b", 0.0f);
+  const float mid_err_a = num("--mid-err-a", 1.0f), mid_err_b = num("--mid-err-b", 1.0f);
+  const float fr_sd_a = num("--fr-sd-a", 1.0f), fr_sd_b = num("--fr-sd-b", 1.0f);
+  const float stop_k_a = num("--stop-k-a", 0.0f), stop_k_b = num("--stop-k-b", 0.0f);
   const int endgame_a = (int)num("--endgame-a", 0.0f), endgame_b = (int)num("--endgame-b", 0.0f);
   const bool endgame_opp1 = num("--endgame-opp1", 1.0f) != 0.0f;
   const int endgame_calls = (int)num("--endgame-calls", (float)SearchConfig{}.endgame_calls);
@@ -418,6 +422,10 @@ int main(int argc, char **argv) {
                 sc.tie_margin = useA ? tie_a : tie_b;
                 sc.ucb_c = useA ? ucb_a : ucb_b;
                 sc.flip_spread = useA ? flip_a : flip_b;
+                sc.frontier = useA ? frontier_a : frontier_b;
+                sc.mid_err = useA ? mid_err_a : mid_err_b;
+                sc.stop_k = useA ? stop_k_a : stop_k_b;
+                sc.fr_sd = useA ? fr_sd_a : fr_sd_b;
                 sc.flip_group = useA ? flip_group_a : flip_group_b;
                 sc.endgame = useA ? endgame_a : endgame_b;
                 sc.endgame_opp1 = endgame_opp1;
