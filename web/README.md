@@ -165,5 +165,5 @@ record entry opens review at that position. **Auto-analyse finished hands**
 starts the same review automatically. Completed live hints can fill in review
 positions when they cover the actual move. **Back to game** restores the
 finished board and its series state. In the move record, repeated ranks denote
-multiple cards, 0 denotes ten and a dash denotes a pass. Straights show the low and high ranks with a hyphen, such as 5-0, 55-00 or 555-000. Variations have a
+multiple cards, 0 denotes ten and a dash denotes a pass. Straights show the low and high ranks with a hyphen, such as 5-0, 55-00 or 555-000. Two-rank runs are written out, as 3344 or 333444. Variations have a
 branch marker and a return control.

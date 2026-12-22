@@ -6,7 +6,8 @@ export function moveNotation(move) {
     const copies = move.combo <= 14 ? 1 : move.combo <= 21 ? 2 : 3;
     const low = move.rank - move.total / copies + 1;
     const rank = value => value === 2 ? '2' : ranks[value - 3];
-    return rank(low).repeat(copies) + "-" + rank(move.rank).repeat(copies);
+    const separator = move.rank - low === 1 ? "" : "-";
+    return rank(low).repeat(copies) + separator + rank(move.rank).repeat(copies);
   }
   return move.cards.map((count, rank) => ranks[rank].repeat(count)).join('');
 }
