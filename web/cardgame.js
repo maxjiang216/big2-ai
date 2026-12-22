@@ -1,6 +1,6 @@
 'use strict';
 import { createEngine } from './ai.js';
-import { moveNotation, rankedMoves } from './move-record.js';
+import { appendMove, engineShortcut, moveNotation, rankedMoves } from './move-record.js';
 import { renderDiscard } from './discard.js';
 import { createReplay } from './replay.js';
 import { simulateHand, shareAnalyses, handPoints, signedPoints } from './simulate.js';
@@ -608,8 +608,9 @@ function renderHistory() {
   for (const [index, ply] of state.plies.entries()) {
     const move = Big2.move(ply.moveId);
     const entry = document.createElement('button');
-    entry.className = 'move-entry';
-    entry.textContent = (index + 1) + '. ' + (ply.who === 'player' ? 'You' : 'CPU') + ' ' + moveNotation(move);
+    entry.className = 'move-entry history-' + ply.who;
+    entry.textContent = (index + 1) + '. ' + (ply.who === 'player' ? 'You' : 'CPU') + ' ';
+    appendMove(entry, move);
     entry.disabled = !complete;
     entry.addEventListener('click', () => openAnalysis(index, false));
     list.appendChild(entry);
@@ -967,6 +968,13 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && state.showRules) {
     e.preventDefault();
     hideRulesOverlay();
+    return;
+  }
+  if (!state.showRules && !replay.isOpen() && engineShortcut(e)) {
+    const frame = ui('analysis-frame');
+    const toggle = frame.hidden ? ui('live-engine') : frame.contentDocument?.getElementById('toggle');
+    toggle?.click();
+    e.preventDefault();
     return;
   }
   if (state.showRules || replay.isOpen() || !ui('analysis-frame').hidden ||

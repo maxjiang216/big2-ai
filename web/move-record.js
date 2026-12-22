@@ -19,3 +19,23 @@ export function rankedMoves(info) {
     (b.moveId === info.moveId) - (a.moveId === info.moveId) ||
     b.checked - a.checked || (b.value ?? -1) - (a.value ?? -1));
 }
+
+export function appendMove(entry, move) {
+  for (const symbol of moveNotation(move)) {
+    if (symbol === '-' || symbol === '–') {
+      entry.append(symbol);
+      continue;
+    }
+    const rank = document.createElement('span');
+    rank.className = 'record-rank';
+    rank.textContent = symbol;
+    entry.append(rank);
+  }
+}
+
+export function engineShortcut(event) {
+  return event.key.toLowerCase() === 'l' && !event.repeat && !event.ctrlKey &&
+    !event.metaKey && !event.altKey && !event.target.isContentEditable &&
+    !['SELECT', 'TEXTAREA'].includes(event.target.tagName) &&
+    (event.target.tagName !== 'INPUT' || event.target.type === 'checkbox');
+}

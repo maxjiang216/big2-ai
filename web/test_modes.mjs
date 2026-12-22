@@ -77,7 +77,7 @@ assert.equal(byId.get('discard-pile').hidden, false);
 const tiles = byId.get('discard-ranks').children;
 assert.equal(tiles.length, 13);
 assert.deepEqual(tiles.slice(-3).map(tile => tile.children[0].dataset.rank), ['K', 'A', '2']);
-for (const tile of tiles.slice(8, 12)) assert.match(tile.children[0].innerHTML, /card-art/);
+for (const tile of tiles.slice(8, 12)) assert.match(tile.children[0].children[0].src, /-spades[.]svg$/);
 assert.equal(text('series-status'), 'Single games');
 assert.deepEqual(units.map((u) => u.textContent), ['won', 'won']);
 let you = 0, cpu = 0;

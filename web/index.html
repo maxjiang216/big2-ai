@@ -48,9 +48,9 @@
   <!-- Live board -->
   <div id="game-board">
     <div id="score-bar">
-      <div>CPU: <strong><span id="cpu-score">0</span></strong> <span class="score-unit">pts</span></div>
-      <div id="series-status">First to 50 pts wins the series</div>
       <div>You: <strong><span id="player-score">0</span></strong> <span class="score-unit">pts</span></div>
+      <div id="series-status">First to 50 pts wins the series</div>
+      <div>CPU: <strong><span id="cpu-score">0</span></strong> <span class="score-unit">pts</span></div>
     </div>
 
     <div id="cpu-area">
@@ -85,7 +85,7 @@
 
   <aside id="history-panel" aria-label="Engine and move record">
     <div class="history-header"><h2>Engine</h2>
-      <label class="engine-switch"><input id="live-engine" type="checkbox" role="switch" aria-label="Engine"></label>
+      <label class="engine-switch"><input id="live-engine" type="checkbox" role="switch" aria-keyshortcuts="L" title="Toggle engine (L)" aria-label="Engine"></label>
     </div>
     <div id="live-engine-panel" hidden>
       <label class="engine-count">Top moves <select id="live-top"><option value="1">1</option><option value="3">3</option><option value="5" selected>5</option><option value="10">10</option><option value="15">15</option><option value="20">20</option></select></label>

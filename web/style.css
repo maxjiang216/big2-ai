@@ -315,36 +315,6 @@ nav a:hover { text-decoration: underline; }
 }
 .card-small:hover { transform: none !important; box-shadow: 0 2px 8px rgba(0,0,0,0.45) !important; }
 
-/* Corner rank + suit labels */
-.corner {
-  position: absolute;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  line-height: 1.1;
-}
-.corner .r { font-size: 0.88rem; font-weight: 800; }
-.corner .s { font-size: 0.6rem;  font-weight: 700; line-height: 1; }
-
-.tl { top: 4px; left: 5px; }
-.br { bottom: 4px; right: 5px; transform: rotate(180deg); }
-
-/* Center suit symbol */
-.center-suit {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  font-size: 1.55rem;
-  line-height: 1;
-  pointer-events: none;
-}
-
-/* Small card overrides */
-.card-small .corner .r { font-size: 0.72rem; }
-.card-small .corner .s { font-size: 0.5rem;  }
-.card-small .center-suit { font-size: 1.2rem; }
-
 /* Red suits */
 .card.red { color: #dc2626; }
 
@@ -691,14 +661,37 @@ nav span { color: #9ca3af; }
 .discard-count {font-weight:600;font-variant-numeric:tabular-nums}
 .discard-rank.empty .discard-count {color:#bbf7d0}
 
-.card:not(.card-back) {
-  background:linear-gradient(145deg,#fff 40%,#faf7ed);
-  outline:1px solid #15294c16;
-  outline-offset:-3px;
+.card-art {
+  display:block;
+  width:100%;
+  height:100%;
+  border-radius:inherit;
+  pointer-events:none;
 }
-.card-art {position:absolute;width:58%;left:21%;top:22%;pointer-events:none}
-.card .corner .r {font-family:Georgia,serif;font-weight:bold}
-.card .center-suit {font-family:Georgia,serif}
+.move-entry.history-player, #record button.history-player {
+  color:#a7f3d0;
+  background:#10382f;
+  border-left:3px solid #34d399;
+}
+.move-entry.history-cpu, #record button.history-cpu {
+  color:#bfdbfe;
+  background:#192f50;
+  border-left:3px solid #60a5fa;
+}
+.record-rank {
+  display:inline-block;
+  margin:0 1px;
+  padding:3px 0;
+  min-width:1.25em;
+  text-align:center;
+  color:#111827;
+  background:white;
+  border-radius:3px;
+  font-weight:700;
+  line-height:1.2;
+}
+.move-entry:enabled:hover, #record button:hover {filter:brightness(1.25)}
+#record button[aria-current=true] {outline:2px solid #fcd34d;outline-offset:-2px}
 
 /* Engine controls shared by play and review */
 .engine-switch {display:inline-flex;align-items:center;gap:8px;font-weight:600;cursor:pointer}

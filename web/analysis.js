@@ -1,5 +1,5 @@
 import { renderDiscard } from './discard.js';
-import { moveNotation } from './move-record.js';
+import { appendMove, engineShortcut } from './move-record.js';
 import engine from './ai.js';
 import { moveLabel, requestForPly, cardCounts } from './replay.js';
 import { mostLikelyHand } from './belief.js';
@@ -45,6 +45,7 @@ function record() {
   $('graph').replaceChildren();
   function add(p, prefix) {
     const b = button('',()=>go(p));
+    b.className = 'history-' + (p.winner || p.who);
     p.entry = b;
     p.prefix = prefix;
     $('record').append(b);
@@ -63,8 +64,10 @@ function record() {
 
 function updateRecord(p) {
   const mark = result(p)?.mark;
-  p.entry.textContent = p.prefix + (p.winner ? seat(p.winner)+' won' :
-    seat(p.who)+' · '+(p.moveId == null ? 'Choose' : moveNotation(engine.move(p.moveId)))) + (mark ? ' · '+mark : '');
+  p.entry.textContent = p.prefix + (p.winner ? seat(p.winner)+' won' : seat(p.who)+' · ');
+  if (p.moveId != null) appendMove(p.entry, engine.move(p.moveId));
+  else if (!p.winner) p.entry.append('Choose');
+  if (mark) p.entry.append(' · ' + mark);
   p.entry.title = p.moveId == null ? p.entry.textContent : label(p.moveId);
   p.entry.setAttribute('aria-current',String(p === current));
   if (p.bar) {
@@ -294,6 +297,11 @@ $('look-limit').onchange = changeLimit;
 $('infinite').onchange = changeLimit;
 $('review').onclick = ()=>search(!reviewing);
 document.addEventListener('keydown',e=>{
+  if (current && engineShortcut(e)) {
+    e.preventDefault();
+    $('toggle').click();
+    return;
+  }
   if (!current || ['SELECT','INPUT'].includes(e.target.tagName) || e.altKey || e.ctrlKey || e.metaKey) return;
   const dest = {Home:main[0],End:main.at(-1),ArrowLeft:current.prev,ArrowRight:current.next}[e.key];
   if (dest) { e.preventDefault(); go(dest); }
