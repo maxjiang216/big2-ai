@@ -193,6 +193,19 @@ $(BIN_DIR)/benchmark: $(BENCH_OBJS)
 benchmark: dirs $(BIN_DIR)/benchmark
 
 # ============================================================================
+# bin/search_digest — same search output before and after a speed change? (no Torch)
+# ============================================================================
+
+$(BUILD_DIR)/tools/search_digest.o: tools/search_digest.cpp | dirs
+	@mkdir -p $(BUILD_DIR)/tools
+	$(CXX) $(CXXFLAGS) $(DEPFLAGS) $(INCLUDES) -c $< -o $@
+
+$(BIN_DIR)/search_digest: $(CORE_OBJS) $(TYPED_SEARCH_OBJS) $(AZ_SEARCH_CORE_OBJS) $(BUILD_DIR)/tools/search_digest.o
+	$(CXX) $(CXXFLAGS) -o $@ $^ $(LDFLAGS)
+
+search_digest: dirs $(BIN_DIR)/search_digest
+
+# ============================================================================
 # coordinator — Parquet objects (compile check; needs libarrow-dev)
 # ============================================================================
 

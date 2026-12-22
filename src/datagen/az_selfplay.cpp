@@ -307,6 +307,8 @@ static az_prof::Counter c_loop("TOTAL self-play loop"), c_idle("inference thread
     c_app("workers apply_eval (summed)"), c_dec("workers setup+complete (summed)"),
     c_batch("batches, whole"), c_small("batches under 256 rows"), c_write("write parquet");
 
+static int g_hold = 32;  // --hold: new decisions the GPU thread gathers before serving them
+
 static void run_search_selfplay(NNEvaluator &nn, int total_games, int slots_n,
                                 int sims, unsigned seed,
                                 const SeriesTable *series, float natural_frac,
@@ -321,7 +323,10 @@ static void run_search_selfplay(NNEvaluator &nn, int total_games, int slots_n,
                                : std::max(1, (int)std::thread::hardware_concurrency() - 1);
   const int n_workers = std::max(1, std::min(hw, slots_n));
   const int per = (slots_n + n_workers - 1) / n_workers;
-  const int batch_target = std::max(1, std::min(slots_n, batch_rows ? batch_rows : 512));
+  // Waiting for every slot makes the GPU and the workers take turns; a third of them keeps both
+  // busy.
+  const int batch_target =
+      std::max(1, batch_rows ? std::min(slots_n, batch_rows) : std::min((slots_n + 2) / 3, 512));
 
   std::vector<std::pair<int, int>> ranges;  // disjoint slot ranges per worker
   for (int w = 0; w < n_workers; ++w) {
@@ -586,33 +591,47 @@ static void run_search_selfplay(NNEvaluator &nn, int total_games, int slots_n,
   auto infer_fn = [&]() {
     std::vector<EvalFeatures> feats; std::vector<int> fslot;
     std::vector<int> rslot; std::vector<std::vector<int>> rhist;
+    // New decisions need two net calls of their own (history, then root), whatever the
+    // number of games in them: at one or two per batch those took a third of the time. So
+    // they wait here until there are enough, or for a few batches, while the others go on.
+    std::vector<EvalReq> fresh;
+    int fresh_age = 0;
+    const int fresh_most = std::max(1, std::min(g_hold, slots_n / 8));
+    std::vector<EvalReq> now;
     for (;;) {
       {
         az_prof::Timer t_idle(c_idle);
         std::unique_lock<std::mutex> lk(mtx);
         cv_infer.wait(lk, [&] {
           if (active_workers.load() == 0) return true;
-          if (queue_.empty()) return false;
-          return (int)queue_.size() >= batch_target ||
-                 (long)queue_.size() >= (long)active_slots.load();
+          const long ready = (long)(queue_.size() + fresh.size());
+          return ready > 0 && (ready >= batch_target || ready >= (long)active_slots.load());
         });
         t_idle.stop();
-        if (queue_.empty()) {
+        if (queue_.empty() && fresh.empty()) {
           if (active_workers.load() == 0) break;
           continue;
         }
-        for (auto &r : queue_) {
-          if (r.refresh_prefix) {
-            rslot.push_back(r.slot);
-            rhist.push_back(std::move(r.prefix_snapshot));
-          }
-          for (auto &f : r.feats) {
-            feats.push_back(std::move(f));
-            fslot.push_back(r.slot);
-          }
-        }
+        for (auto &r : queue_) (r.refresh_prefix ? fresh : now).push_back(std::move(r));
         queue_.clear();
       }
+      if (!fresh.empty() && ((int)fresh.size() >= fresh_most || ++fresh_age >= 16 ||
+                             (int)now.size() < batch_target / 2)) {
+        for (auto &r : fresh) now.push_back(std::move(r));
+        fresh.clear();
+        fresh_age = 0;
+      }
+      for (auto &r : now) {
+        if (r.refresh_prefix) {
+          rslot.push_back(r.slot);
+          rhist.push_back(std::move(r.prefix_snapshot));
+        }
+        for (auto &f : r.feats) {
+          feats.push_back(std::move(f));
+          fslot.push_back(r.slot);
+        }
+      }
+      now.clear();
       az_prof::Timer t_batch(c_batch, (long)feats.size());
       std::optional<az_prof::Timer> t_small;
       if (feats.size() < 256) t_small.emplace(c_small, (long)feats.size());
@@ -683,6 +702,7 @@ int main(int argc, char **argv) {
   const int sims = std::atoi(arg(argc, argv, "--sims", "100"));
   const int slots = std::atoi(arg(argc, argv, "--slots", "256"));
   g_depth2 = std::atoi(arg(argc, argv, "--depth2", "0"));
+  g_hold = std::atoi(arg(argc, argv, "--hold", "32"));
   g_frontier = std::atoi(arg(argc, argv, "--frontier", "0"));
   g_mid_err = (float)std::atof(arg(argc, argv, "--mid-err", "1"));
   g_stop_k = (float)std::atof(arg(argc, argv, "--stop-k", "0"));
@@ -745,9 +765,9 @@ int main(int argc, char **argv) {
   NNOptions::get().fp16 = std::atoi(arg(argc, argv, "--fp16", "0"));
   NNOptions::get().fuser = std::atoi(arg(argc, argv, "--fuser", "1"));
   NNOptions::get().block_len = std::atoi(arg(argc, argv, "--block-len", "16"));
-  NNOptions::get().block_at = std::atoi(arg(argc, argv, "--block-at", "512"));
+  NNOptions::get().block_at = std::atoi(arg(argc, argv, "--block-at", "128"));
   NNOptions::get().split_at = std::atoi(arg(argc, argv, "--split", "0"));
-  // Rows that wake the GPU thread (0 = the old rule, 512 or the slot count if lower).
+  // Rows that wake the GPU thread (0: a third of the slots, at most 512).
   const int batch_target = std::atoi(arg(argc, argv, "--batch-target", "0"));
   torch::Device device(device_str == "cuda" ? torch::kCUDA : torch::kCPU);
 

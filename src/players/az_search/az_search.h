@@ -212,12 +212,18 @@ struct Node {
   bool terminal = false;
   bool no_replies = false;   // blocks: opponent node whose `replies` were not kept
   bool opened = false;       // broad: our moves here were asked for together
+  bool open_done = false;    // frontier: ... and every one of them has its answer
+  // Values worked out from the edges and what hangs below, kept until either changes
+  // (Search::changed). Bit 0: Search::reply_bound, bit 1: Search::uncertainty.
+  mutable std::uint8_t known = 0;
+  mutable int bound_next = -1;
+  mutable float bound_best = 0.0f, spread_lin = 0.0f, spread_sd = 0.0f;
   int forced_win_move = -1;  // player node we can win from outright (incl. DS8)
   float nn_value = 0.5f;     // leaf estimate, P(root wins)
   float value = 0.5f;        // backed-up expectimax value
   // frontier cache (Search::front_eval), valid while fr_epoch == the search's.
   int fr_epoch = -1, fr_next = -1;
-  float fr_score = 0.0f, fr_sd = 0.0f;
+  double fr_score = 0.0, fr_sd = 0.0;
   long N = 0;                // visit count
   std::vector<Edge> edges;
   std::vector<EdgeGroup> groups;  // hierarchical selection over `edges`
@@ -371,6 +377,9 @@ private:
   void recompute_value(Node *n);
   struct Bound { float best_case; int next_reply; };  // next_reply -1: all checked
   Bound reply_bound(const Node *n) const;
+  // Every change to n's edges, or to a child's value or expansion, ends up here: what is
+  // kept in the node (frontier score, reply_bound, uncertainty) is no longer right.
+  static void changed(Node *n) { n->fr_epoch = -1; n->known = 0; }
   // Replies from this index on (sorted by probability) are too unlikely to look at.
   int skipped_from(const Node *n) const;
   EvalFeatures features(const Node *n, std::vector<int> path) const;

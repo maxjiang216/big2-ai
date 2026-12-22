@@ -449,6 +449,7 @@ Node *Search::resolve_child(Node *parent, Edge &e) {
   Node *c = alloc_node(cs);
   finalize_terminal(c);
   e.child = c;
+  parent->known = 0;
   return c;
 }
 
@@ -459,8 +460,8 @@ Node *Search::resolve_child(Node *parent, Edge &e) {
 // Split merged replies back into one edge each. The searched representative keeps
 // its subtree.
 void Search::unmerge(Node *n) {
-  n->fr_epoch = -1;
-  if (n->st.side == kUs || n->replies.empty()) return;
+  if (n->st.side == kUs || n->replies.empty()) return;  // nothing to do, and nothing changed
+  changed(n);
   std::vector<Edge> edges;
   edges.reserve(n->replies.size());
   for (const Reply &r : n->replies) {
@@ -487,6 +488,7 @@ int Search::skipped_from(const Node *n) const {
 
 // Best case of an expanded opponent node: unchecked replies all count as wins.
 Search::Bound Search::reply_bound(const Node *n) const {
+  if (n->known & 1) return {n->bound_best, n->bound_next};
   const double win = win_value(n->st);
   double v = 0.0;
   int next = -1;
@@ -501,6 +503,7 @@ Search::Bound Search::reply_bound(const Node *n) const {
       if (next == -1) next = i;  // edges are sorted, so this is the likeliest one
     }
   }
+  n->known |= 1, n->bound_best = (float)v, n->bound_next = next;
   return {(float)v, next};
 }
 
@@ -823,33 +826,40 @@ Search::Front Search::front_eval(Node *n) {
   const bool mid = n->st.last_move != kPASS;  // someone must follow
   if (n->st.side == kUs) {
     bool open = n->opened;
-    if (open)
+    if (open && !n->open_done) {  // once every answer is in, it stays so
       for (Edge *e : likely_edges(n, cfg_.skip_moves))
         if (!e->child || !e->child->expanded) { open = false; break; }
+      n->open_done = open;
+    }
     if (!open) {
       f.score = f.sd = leaf_err(n->nn_value, mid);
       next = -2;
     } else {
       const int m = (int)n->edges.size();
-      std::vector<Front> kids(m);
+      // One stack of scores for all levels of the recursion; ours are kids[base + i].
+      static thread_local std::vector<Front> kids;
+      const std::size_t base = kids.size();
+      kids.resize(base + m);
       int best = -1;
       for (int i = 0; i < m; ++i) {
         const Edge &e = n->edges[i];
         if (!e.child || !e.child->expanded) continue;
-        kids[i] = front_eval(e.child);
+        const Front k = front_eval(e.child);  // may move the stack
+        kids[base + i] = k;
         if (best < 0 || e.child->value > n->edges[best].child->value) best = i;
       }
       if (best >= 0) {
-        const double vb = n->edges[best].child->value, sdb = kids[best].sd;
+        const double vb = n->edges[best].child->value, sdb = kids[base + best].sd;
         f.sd = sdb;
         for (int i = 0; i < m; ++i) {
           const Edge &e = n->edges[i];
           if (!e.child || !e.child->expanded) continue;
           // The best move's own error counts fully; a rival's by its chance to overtake.
-          const double rel = i == best ? 1.0 : overtake(vb - e.child->value, kids[i].sd, sdb, cfg_.fr_sd);
-          if (rel * kids[i].score > f.score) { f.score = rel * kids[i].score; next = i; }
+          const double rel = i == best ? 1.0 : overtake(vb - e.child->value, kids[base + i].sd, sdb, cfg_.fr_sd);
+          if (const double s = rel * kids[base + i].score; s > f.score) { f.score = s; next = i; }
         }
       }
+      kids.resize(base);
     }
   } else {
     double var = 0.0;
@@ -863,8 +873,10 @@ Search::Front Search::front_eval(Node *n) {
         sd = k.sd;
         sc = k.score;
       } else {
-        const bool fused = e.child ? e.fused_pass : forces_pass(n->st, e.move_id);
-        sd = leaf_err(e.move_value, e.move_id != kPASS && !fused);
+        // Whether a trick stays open only matters with a factor for it.
+        const bool open = cfg_.mid_err != 1.0f && e.move_id != kPASS &&
+                          !(e.child ? e.fused_pass : forces_pass(n->st, e.move_id));
+        sd = leaf_err(e.move_value, open);
         sc = e.child && e.child->terminal ? 0.0 : sd;
       }
       var += (double)e.prior * e.prior * sd * sd;
@@ -872,7 +884,7 @@ Search::Front Search::front_eval(Node *n) {
     }
     f.sd = std::sqrt(var);
   }
-  n->fr_epoch = fr_epoch_, n->fr_score = (float)f.score, n->fr_sd = (float)f.sd, n->fr_next = next;
+  n->fr_epoch = fr_epoch_, n->fr_score = f.score, n->fr_sd = f.sd, n->fr_next = next;
   f.next = next >= 0 ? &n->edges[next] : nullptr;
   return f;
 }
@@ -1147,7 +1159,7 @@ LeafRequest Search::select_leaf() {
 }
 
 void Search::recompute_value(Node *n) {
-  n->fr_epoch = -1;  // frontier cache: what hangs below changed
+  changed(n);
   if (n->terminal || !n->expanded) return;
   if (n->st.side == kUs) {
     float best = -1.0f;
@@ -1181,7 +1193,7 @@ void Search::backup() {
 }
 
 void Search::expand(Node *n, const NetEval &e, bool keep_replies) {
-  n->fr_epoch = -1;
+  changed(n);
   n->expanded = true;
   if (n->st.side == kUs) {
     n->nn_value = e.value;
@@ -1514,13 +1526,18 @@ static float leaf_spread(float v) { return std::sqrt(std::max(0.0f, v * (1.0f - 
 Search::Spread Search::uncertainty(const Node *n) const {
   if (!n || !n->expanded) return {0.5f, 0.5f};  // not even looked at: the widest
   if (n->terminal || n->forced_win_move != -1) return {0.0f, 0.0f};
+  if (n->known & 2) return {n->spread_lin, n->spread_sd};
+  const auto keep = [n](Spread s) {
+    n->known |= 2, n->spread_lin = s.lin, n->spread_sd = s.sd;
+    return s;
+  };
   if (n->st.side == kUs) {
     const Node *best = nullptr;
     for (const auto &e : n->edges)
       if (e.child && e.child->expanded && (!best || e.child->value > best->value)) best = e.child;
-    if (best) return uncertainty(best);
+    if (best) return keep(uncertainty(best));
     const float s = leaf_spread(n->nn_value);
-    return {s, s};
+    return keep({s, s});
   }
   double lin = 0.0, var = 0.0;
   for (const auto &e : n->edges) {
@@ -1536,7 +1553,7 @@ Search::Spread Search::uncertainty(const Node *n) const {
     lin += (double)e.prior * l;
     var += (double)e.prior * e.prior * d * d;
   }
-  return {(float)lin, (float)std::sqrt(var)};
+  return keep({(float)lin, (float)std::sqrt(var)});
 }
 
 std::vector<std::pair<int, long>> Search::root_visits(float tau) const {
