@@ -35,7 +35,7 @@ import {
   kUs, kPASS, handSize, azTransition, normalizeForcedPass, groupOppMoves,
   seriesValueAfterWin,
 } from './engine.js';
-import { solveLead, solveResponse, opp1Belief } from './opp1.js';
+import { solveLead, solveResponse, solveDominant, opp1Belief } from './opp1.js';
 
 const COMBO_BOMB = 5, COMBO_FH = 4;
 
@@ -200,13 +200,18 @@ export class Search {
     // (brute-force over straight packings) and the response position (point 7),
     // and is belief-free wherever a k-dominating line exists. See web/opp1.js
     // (port of src/core/opp1_solver). Replaces the straight-blind opp1SeriesMove.
-    // Not with a series net: search and net decide, as in its training.
-    if (n.st.oppSize === 1 && !this.seriesNet) {
+    // A series net takes a line only if it dominates; otherwise search and net decide.
+    if (n.st.oppSize === 1) {
       const belief = opp1Belief(tbl, n.st.ourHand, n.st.discard);
-      const sol = (n.st.lastMove === kPASS)
-        ? solveLead(tbl, n.st.ourHand, belief, this.seriesTable, n.st.myPts, n.st.oppPts)
-        : solveResponse(tbl, n.st.ourHand, n.st.lastMove, belief, this.seriesTable, n.st.myPts, n.st.oppPts);
-      const mv = sol.moves.length ? sol.moves[0] : kPASS;
+      let mv;
+      if (this.seriesNet) {
+        mv = solveDominant(tbl, n.st.ourHand, n.st.lastMove, belief) ?? kPASS;
+      } else {
+        const sol = (n.st.lastMove === kPASS)
+          ? solveLead(tbl, n.st.ourHand, belief, this.seriesTable, n.st.myPts, n.st.oppPts)
+          : solveResponse(tbl, n.st.ourHand, n.st.lastMove, belief, this.seriesTable, n.st.myPts, n.st.oppPts);
+        mv = sol.moves.length ? sol.moves[0] : kPASS;
+      }
       if (mv !== kPASS) {
         n.solved = true;   // pinned by the exact solver, not searched (see explain)
         n.edges.push({ moveId: mv, prior: 1.0, child: null, fusedPass: false, moveValue: 0.5 });
