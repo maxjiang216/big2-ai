@@ -677,14 +677,14 @@ nav span { color: #9ca3af; }
   pointer-events:none;
 }
 .move-entry.history-player, #record button.history-player {
-  color:#a7f3d0;
-  background:#10382f;
-  border-left:3px solid #34d399;
+  color:#111827;
+  background:#e5e7eb;
+  border-left:3px solid #111827;
 }
 .move-entry.history-cpu, #record button.history-cpu {
-  color:#bfdbfe;
-  background:#192f50;
-  border-left:3px solid #60a5fa;
+  color:#991b1b;
+  background:#fee2e2;
+  border-left:3px solid #dc2626;
 }
 .record-rank {
   display:inline-block;
@@ -692,7 +692,7 @@ nav span { color: #9ca3af; }
   padding:3px 0;
   min-width:1.25em;
   text-align:center;
-  color:#111827;
+  color:inherit;
   background:white;
   border-radius:3px;
   font-weight:700;
