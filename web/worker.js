@@ -112,7 +112,9 @@ async function chooseMove(msg) {
     side: kUs,
     myPts, oppPts,   // series points of the player to move and of the other
   };
-  const sims = msg.sims || DEFAULT_SIMS;
+  const analysing = msg.type === 'analysis';
+  const cap = 12000;
+  const sims = analysing ? (msg.whole ? 500 : cap) : msg.sims || DEFAULT_SIMS;
   const depth2 = msg.depth2 ?? true;
   const timeMs = msg.timeMs ?? DEFAULT_TIME_MS;
   const t0 = performance.now();
@@ -125,8 +127,42 @@ async function chooseMove(msg) {
     // What the climb's self-play uses: ask where a look can most change the move, and
     // stop once the leader is safe. Takes the place of the UCB second phase.
     // Search turns both off for a series net, whose self-play does without them.
-    frontier: true, frSd: 0.03, stopK: 1.5,
+    frontier: true, frSd: 0.03, stopK: analysing ? 0 : 1.5,
+    checkMove: analysing ? msg.played : undefined,
   });
+  if (analysing) {
+    const snapshot = () => ({
+      ...search.explain(), net, objective: series ? 'series' : 'hand',
+      range: search.winValue(root) - search.lossValue(root),
+      capped: search.looks >= cap,
+    });
+    let yielded = performance.now(), reported = yielded;
+    async function checkpoint() {
+      if (performance.now() - yielded >= 24) {
+        await new Promise(resolve => setTimeout(resolve, 0));
+        yielded = performance.now();
+      }
+      if (cancelled.has(msg.reqId)) throw new Error('cancelled');
+    }
+    while (!search.root.terminal && search.looks < cap && search.wantsMore(search.looks)) {
+      await checkpoint();
+      const asked = search.selectLooks();
+      if (asked.length) {
+        const answers = [];
+        for (const f of asked) {
+          await checkpoint();
+          answers.push(await evalLeaf(net, f));
+        }
+        search.applyLooks(answers);
+      }
+      if (!msg.whole && performance.now() - reported >= 250) {
+        self.postMessage({ type: 'snapshot', reqId: msg.reqId, info: snapshot() });
+        reported = performance.now();
+      }
+    }
+    search.finalize();
+    return snapshot();
+  }
   let lastReport = 0, evals = 0, netMs = 0, stop = 'looks';
   for (let looks = 0; search.wantsMore(looks);) {
     if (cancelled.has(msg.reqId)) throw new Error('cancelled');
@@ -204,7 +240,7 @@ async function runMove(msg) {
 
 self.onmessage = async (ev) => {
   const msg = ev.data;
-  if (msg.type === 'move') { queue = queue.then(() => runMove(msg)); return; }
+  if (msg.type === 'move' || msg.type === 'analysis') { queue = queue.then(() => runMove(msg)); return; }
   if (msg.type === 'belief') { queue = queue.then(() => runBelief(msg)); return; }
   if (msg.type === 'cancel') { cancelled.add(msg.reqId); return; }
   if (msg.type === 'ping') { await ready; self.postMessage({ type: 'ready' }); }

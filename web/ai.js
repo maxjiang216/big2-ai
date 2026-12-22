@@ -26,6 +26,10 @@ const Big2 = (() => {
     worker.onmessage = (ev) => {
       const msg = ev.data;
       if (msg.type === 'ready') { ready = true; if (onProgress) onProgress(1); return; }
+      if (msg.type === 'snapshot') {
+        pending.get(msg.reqId)?.snapshot?.(msg.info);
+        return;
+      }
       if (msg.type === 'move' && msg.reqId != null) {
         const p = pending.get(msg.reqId);
         if (p) { pending.delete(msg.reqId); p.resolve(msg.info); }
@@ -90,14 +94,17 @@ const Big2 = (() => {
   //   req = { hand:[13], discard:[13], oppCount, lastMove, history:[ids],
   //           mode: 'single' | 'series', myPts, oppPts, sims? }   (myPts/oppPts = mover's/other's points)
   // Returns a promise with an extra .cancel(), which makes it reject.
-  function selectMove(req, onProgress) {
+  function selectMove(req, onProgress, snapshot) {
     const reqId = ++seq;
     const promise = new Promise((resolve, reject) => {
-      pending.set(reqId, { resolve, reject, onProgress });
+      pending.set(reqId, { resolve, reject, onProgress, snapshot });
       worker.postMessage({ type: 'move', reqId, ...req });
     });
     promise.cancel = () => {
-      if (pending.has(reqId)) worker.postMessage({ type: 'cancel', reqId });
+      if (!pending.has(reqId)) return;
+      worker.postMessage({ type: 'cancel', reqId });
+      pending.get(reqId).reject(new Error('cancelled'));
+      pending.delete(reqId);
     };
     return promise;
   }
@@ -127,6 +134,7 @@ const Big2 = (() => {
     legalMoveCount,
     legalMoves,
     selectMove,
+    analyse: (req, snapshot) => selectMove({ ...req, type: 'analysis' }, null, snapshot),
     kPASS,
   };
 })();

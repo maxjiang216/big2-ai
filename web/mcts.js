@@ -85,6 +85,7 @@ function overtake(gap, sdA, sdB, scale) {
 export class Search {
   constructor(tbl, rootState, history, cfg) {
     this.tbl = tbl;
+    this.checkMove = cfg.checkMove; // analysis only, even below the pruning bound
     this.cPuct = cfg.cPuct ?? 1.5;
     this.sims = cfg.sims ?? 100;
     this.training = cfg.training ?? false;
@@ -499,7 +500,7 @@ export class Search {
     }
     let pick = null, reply = -1;   // likeliest move first, so that the bar is high early
     for (const [e, b] of open)
-      if (b.bestCase > best && (!pick || e.prior > pick.prior)) { pick = e; reply = b.nextReply; }
+      if ((b.bestCase > best || e.moveId === this.checkMove) && (!pick || e.prior > pick.prior)) { pick = e; reply = b.nextReply; }
     return { edge: pick, reply, bar: best };
   }
 
